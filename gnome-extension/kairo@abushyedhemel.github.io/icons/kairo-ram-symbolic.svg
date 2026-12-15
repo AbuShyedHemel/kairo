@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#bebebe">
+    <path d="M2 3C.9 3 0 3.9 0 5v5c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2H2zm0 2h12v5H2V5z"/>
+    <path d="M3.5 6.2h2v2.6h-2zm3.5 0h2v2.6H7zm3.5 0h2v2.6h-2zM2.5 12h1.2v2H2.5zm2.4 0h1.2v2H4.9zm2.5 0h1.2v2H7.4zm2.5 0h1.2v2H9.9zm2.4 0h1.2v2h-1.2z"/>
+  </g>
+</svg>

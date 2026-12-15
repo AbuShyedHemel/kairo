@@ -21,7 +21,8 @@ rm -f \
   "$CFG_DIR/autostart/io.github.abushyedhemel.Kairo-autostart.desktop" \
   "$CFG_DIR/systemd/user/kairo-daemon.service" \
   "$SHARE_DIR/icons/hicolor/scalable/apps/io.github.abushyedhemel.Kairo.svg" \
-  "$SHARE_DIR/icons/hicolor/symbolic/apps/io.github.abushyedhemel.Kairo-symbolic.svg"
+  "$SHARE_DIR/icons/hicolor/symbolic/apps/io.github.abushyedhemel.Kairo-symbolic.svg" \
+  "$SHARE_DIR/icons/hicolor/symbolic/apps/kairo-"*.svg
 
 for size in 16 24 32 48 64 128 256 512; do
   rm -f "$SHARE_DIR/icons/hicolor/${size}x${size}/apps/io.github.abushyedhemel.Kairo.png"

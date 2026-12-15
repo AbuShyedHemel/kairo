@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
+dirs.workspace = true
 kairo-core = { path = "../kairo-core" }
 kairo-platform = { path = "../kairo-platform" }
 kairo-platform-linux = { path = "../kairo-platform-linux" }

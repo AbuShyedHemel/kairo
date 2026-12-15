@@ -1016,6 +1016,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "dirs",
  "kairo-core",
  "kairo-platform",
  "kairo-platform-linux",

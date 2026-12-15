@@ -9,13 +9,12 @@ use anyhow::Result;
 use clap::Parser;
 use clipboard_watcher::run_clipboard_watcher;
 use dbus_api::KairoDbusService;
-use ksni::TrayMethods;
 use state::DaemonState;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::info;
-use tray::KairoTray;
+use tray::TrayCluster;
 
 #[derive(Parser)]
 #[command(
@@ -52,8 +51,10 @@ async fn main() -> Result<()> {
     let state = Arc::new(Mutex::new(DaemonState::load()?));
     let gnome_ext = detect_gnome_extension_enabled();
 
+    let tray_notify = Arc::new(tokio::sync::Notify::new());
     let dbus_service = KairoDbusService {
         state: state.clone(),
+        tray_notify: tray_notify.clone(),
     };
     let conn = zbus::connection::Builder::session()?
         .name("io.github.abushyedhemel.Kairo.Daemon")?
@@ -61,20 +62,8 @@ async fn main() -> Result<()> {
         .build()
         .await?;
 
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-
-    let tray_service = KairoTray::new(state.clone(), shutdown_tx.clone(), gnome_ext);
-    let tray_handle = tray_service.assume_sni_available(true).spawn().await.ok();
-
-    let watcher_state = state.clone();
-    let watcher_conn = conn.clone();
-    tokio::spawn(async move {
-        run_clipboard_watcher(watcher_state, watcher_conn, gnome_ext).await;
-    });
-
-    info!("kairo-daemon started on D-Bus io.github.abushyedhemel.Kairo.Daemon");
-
-    // Two quick baseline reads so CPU and Network rates are immediately accurate
+    // Perform two quick baseline reads before registering trays so every
+    // top-bar indicator immediately renders its real-time status (no "..." / 0%).
     {
         let mut guard = state.lock().unwrap();
         let _ = guard.tick_sample();
@@ -84,6 +73,17 @@ async fn main() -> Result<()> {
         let mut guard = state.lock().unwrap();
         let _ = guard.tick_sample();
     }
+
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let tray_cluster = TrayCluster::spawn_all(state.clone(), shutdown_tx.clone(), gnome_ext).await;
+
+    let watcher_state = state.clone();
+    let watcher_conn = conn.clone();
+    tokio::spawn(async move {
+        run_clipboard_watcher(watcher_state, watcher_conn, gnome_ext).await;
+    });
+
+    info!("kairo-daemon started on D-Bus io.github.abushyedhemel.Kairo.Daemon");
 
     loop {
         let interval_ms = {
@@ -95,8 +95,12 @@ async fn main() -> Result<()> {
             }
         };
 
+        let mut only_tray_refresh = false;
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {}
+            _ = tray_notify.notified() => {
+                only_tray_refresh = true;
+            }
             _ = tokio::signal::ctrl_c() => {
                 info!("Received SIGINT/SIGTERM, shutting down kairo-daemon");
                 break;
@@ -108,37 +112,28 @@ async fn main() -> Result<()> {
             }
         }
 
-        let (snap_json, summary, ka_active, mic_muted, clip_priv) = {
+        let (cfg, snap, snap_json, clips) = {
             let mut guard = state.lock().unwrap();
-            let snap = guard.tick_sample();
+            let snap = if only_tray_refresh {
+                guard.snapshot.clone()
+            } else {
+                guard.tick_sample()
+            };
             let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
-            (
-                json,
-                snap.top_bar_summary,
-                snap.keep_awake.active,
-                snap.mic_muted.unwrap_or(false),
-                snap.clipboard_private,
-            )
+            let clips = guard.clipboard.query("", false, 6).unwrap_or_default();
+            (guard.config.clone(), snap, json, clips)
         };
 
-        if let Ok(iface) = conn
-            .object_server()
-            .interface::<_, KairoDbusService>("/io/github/abushyedhemel/Kairo/Daemon")
-            .await
+        if !only_tray_refresh
+            && let Ok(iface) = conn
+                .object_server()
+                .interface::<_, KairoDbusService>("/io/github/abushyedhemel/Kairo/Daemon")
+                .await
         {
             let _ = KairoDbusService::snapshot_updated(iface.signal_emitter(), &snap_json).await;
         }
 
-        if let Some(ref handle) = tray_handle {
-            let _ = handle
-                .update(move |t| {
-                    t.summary_label = summary;
-                    t.keep_awake_active = ka_active;
-                    t.mic_muted = mic_muted;
-                    t.clipboard_private = clip_priv;
-                })
-                .await;
-        }
+        tray_cluster.update_all(&cfg, &snap, &clips).await;
     }
 
     {
