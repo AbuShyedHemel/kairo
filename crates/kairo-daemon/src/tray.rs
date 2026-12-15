@@ -11,6 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 const ICON_INDEX_THEME: &str = include_str!("../../../assets/icons/status/index.theme");
 const SVG_CPU: &str = include_str!("../../../assets/icons/status/kairo-cpu-symbolic.svg");
@@ -44,22 +45,36 @@ pub enum TraySlot {
 }
 
 impl TraySlot {
-    /// Spawning in reverse order ensures `ubuntu-appindicators` (which inserts at index 1)
-    /// displays items left-to-right in natural order:
-    /// CPU -> RAM -> Temp -> Down -> Up -> Disk -> Battery -> KeepAwake -> Mic -> Clipboard.
-    pub const SPAWN_ORDER_REVERSED: &'static [TraySlot] = &[
-        TraySlot::HubFallback,
-        TraySlot::Clipboard,
-        TraySlot::MicMute,
-        TraySlot::KeepAwake,
-        TraySlot::Battery,
-        TraySlot::Disk,
-        TraySlot::NetworkUp,
-        TraySlot::NetworkDown,
-        TraySlot::Temperature,
-        TraySlot::Memory,
-        TraySlot::Cpu,
-    ];
+    pub const fn from_widget(w: TopBarWidget) -> Self {
+        match w {
+            TopBarWidget::Cpu => TraySlot::Cpu,
+            TopBarWidget::Memory => TraySlot::Memory,
+            TopBarWidget::Temperature => TraySlot::Temperature,
+            TopBarWidget::NetworkDown => TraySlot::NetworkDown,
+            TopBarWidget::NetworkUp => TraySlot::NetworkUp,
+            TopBarWidget::Disk => TraySlot::Disk,
+            TopBarWidget::Battery => TraySlot::Battery,
+            TopBarWidget::KeepAwake => TraySlot::KeepAwake,
+            TopBarWidget::MicMute => TraySlot::MicMute,
+            TopBarWidget::Clipboard => TraySlot::Clipboard,
+        }
+    }
+
+    pub const fn to_widget(self) -> Option<TopBarWidget> {
+        match self {
+            TraySlot::Cpu => Some(TopBarWidget::Cpu),
+            TraySlot::Memory => Some(TopBarWidget::Memory),
+            TraySlot::Temperature => Some(TopBarWidget::Temperature),
+            TraySlot::NetworkDown => Some(TopBarWidget::NetworkDown),
+            TraySlot::NetworkUp => Some(TopBarWidget::NetworkUp),
+            TraySlot::Disk => Some(TopBarWidget::Disk),
+            TraySlot::Battery => Some(TopBarWidget::Battery),
+            TraySlot::KeepAwake => Some(TopBarWidget::KeepAwake),
+            TraySlot::MicMute => Some(TopBarWidget::MicMute),
+            TraySlot::Clipboard => Some(TopBarWidget::Clipboard),
+            TraySlot::HubFallback => None,
+        }
+    }
 
     pub const fn id_suffix(&self) -> &'static str {
         match self {
@@ -77,22 +92,6 @@ impl TraySlot {
         }
     }
 
-    pub const fn ordering_index(&self) -> u32 {
-        match self {
-            TraySlot::Cpu => 10,
-            TraySlot::Memory => 20,
-            TraySlot::Temperature => 30,
-            TraySlot::NetworkDown => 40,
-            TraySlot::NetworkUp => 50,
-            TraySlot::Disk => 60,
-            TraySlot::Battery => 70,
-            TraySlot::KeepAwake => 80,
-            TraySlot::MicMute => 90,
-            TraySlot::Clipboard => 100,
-            TraySlot::HubFallback => 110,
-        }
-    }
-
     pub const fn default_tab(&self) -> &'static str {
         match self {
             TraySlot::Cpu
@@ -104,7 +103,7 @@ impl TraySlot {
             TraySlot::Battery | TraySlot::KeepAwake => "energy",
             TraySlot::MicMute => "mixer",
             TraySlot::Clipboard => "clipboard",
-            TraySlot::HubFallback => "system",
+            TraySlot::HubFallback => "topbar",
         }
     }
 
@@ -128,6 +127,7 @@ impl TraySlot {
 #[derive(Clone, Default)]
 pub struct TrayRenderState {
     pub active: bool,
+    pub order_idx: u32,
     pub label: String,
     pub guide: String,
     pub icon_name: String,
@@ -145,6 +145,7 @@ pub struct KairoItemTray {
     pub icon_theme_dir: String,
     pub render: TrayRenderState,
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
+    pub tray_notify: Arc<Notify>,
 }
 
 impl Tray for KairoItemTray {
@@ -185,7 +186,7 @@ impl Tray for KairoItemTray {
     }
 
     fn x_ayatana_ordering_index(&self) -> u32 {
-        self.slot.ordering_index()
+        self.render.order_idx
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -216,7 +217,11 @@ impl Tray for KairoItemTray {
                     g.cached_mic_muted = Some(m);
                     g.snapshot.mic_muted = Some(m);
                     self.render.mic_muted = m;
-                    self.render.label = if m { "Off".to_string() } else { String::new() };
+                    self.render.label = if m {
+                        "Muted".to_string()
+                    } else {
+                        String::new()
+                    };
                 }
             }
             _ => {
@@ -259,6 +264,7 @@ impl Tray for KairoItemTray {
             }
             items.push(MenuItem::Separator);
             let st_priv = self.state.clone();
+            let notify_priv = self.tray_notify.clone();
             items.push(MenuItem::Checkmark(CheckmarkItem {
                 label: "Private Clipboard Mode".to_string(),
                 checked: self.render.clipboard_private,
@@ -269,6 +275,7 @@ impl Tray for KairoItemTray {
                     g.snapshot.clipboard_private = next;
                     let _ = g.config.save_atomic(&g.config_path);
                     this.render.clipboard_private = next;
+                    notify_priv.notify_one();
                 }),
                 ..Default::default()
             }));
@@ -322,6 +329,7 @@ impl Tray for KairoItemTray {
         items.push(MenuItem::Separator);
 
         let st_ka = self.state.clone();
+        let notify_ka = self.tray_notify.clone();
         items.push(MenuItem::Checkmark(CheckmarkItem {
             label: "Keep Awake (30 min)".to_string(),
             checked: self.render.keep_awake_active,
@@ -329,11 +337,13 @@ impl Tray for KairoItemTray {
                 let mut g = st_ka.lock().unwrap();
                 let st = g.toggle_keep_awake(30);
                 this.render.keep_awake_active = st.active;
+                notify_ka.notify_one();
             }),
             ..Default::default()
         }));
 
         let st_mic = self.state.clone();
+        let notify_mic = self.tray_notify.clone();
         items.push(MenuItem::Checkmark(CheckmarkItem {
             label: "Mute Microphone".to_string(),
             checked: self.render.mic_muted,
@@ -344,12 +354,37 @@ impl Tray for KairoItemTray {
                     g.cached_mic_muted = Some(m);
                     g.snapshot.mic_muted = Some(m);
                     this.render.mic_muted = m;
+                    notify_mic.notify_one();
                 }
             }),
             ..Default::default()
         }));
 
         items.push(MenuItem::Separator);
+
+        if let Some(widget) = self.slot.to_widget() {
+            let st_hide = self.state.clone();
+            let notify_hide = self.tray_notify.clone();
+            items.push(MenuItem::Standard(StandardItem {
+                label: format!("Hide {} from Top Bar", widget.label()),
+                activate: Box::new(move |this: &mut Self| {
+                    let mut g = st_hide.lock().unwrap();
+                    g.config.top_bar.widgets.retain(|w| *w != widget);
+                    let _ = g.config.save_atomic(&g.config_path);
+                    this.render.active = false;
+                    notify_hide.notify_one();
+                }),
+                ..Default::default()
+            }));
+        }
+
+        items.push(MenuItem::Standard(StandardItem {
+            label: "Configure Top Bar Items…".to_string(),
+            activate: Box::new(|_| {
+                let _ = spawn_ui_process("topbar");
+            }),
+            ..Default::default()
+        }));
         items.push(MenuItem::Standard(StandardItem {
             label: "Features Hub & Settings".to_string(),
             activate: Box::new(|_| {
@@ -373,13 +408,17 @@ impl Tray for KairoItemTray {
 
 pub struct TrayCluster {
     handles: Vec<(TraySlot, Handle<KairoItemTray>)>,
+    spawned_widgets: Vec<TopBarWidget>,
     gnome_extension_active: bool,
+    icon_theme_dir: String,
+    tray_notify: Arc<Notify>,
 }
 
 impl TrayCluster {
     pub async fn spawn_all(
         state: Arc<Mutex<DaemonState>>,
         shutdown_tx: tokio::sync::watch::Sender<bool>,
+        tray_notify: Arc<Notify>,
         gnome_extension_active: bool,
     ) -> Self {
         let icon_theme_dir = ensure_bundled_icon_theme();
@@ -389,38 +428,83 @@ impl TrayCluster {
             (g.config.clone(), g.snapshot.clone(), clips)
         };
 
-        let mut handles = Vec::new();
-        for &slot in TraySlot::SPAWN_ORDER_REVERSED {
-            let render = compute_slot_render(slot, &cfg, &snap, &clips, gnome_extension_active);
-            let tray = KairoItemTray {
-                slot,
-                state: state.clone(),
-                icon_theme_dir: icon_theme_dir.clone(),
-                render,
-                shutdown_tx: shutdown_tx.clone(),
-            };
-            if let Ok(handle) = tray.assume_sni_available(true).spawn().await {
-                handles.push((slot, handle));
-            }
-            // Small stagger preserves deterministic top-bar ordering across D-Bus hosts
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
-
-        Self {
-            handles,
+        let mut cluster = Self {
+            handles: Vec::new(),
+            spawned_widgets: Vec::new(),
             gnome_extension_active,
-        }
+            icon_theme_dir,
+            tray_notify,
+        };
+        cluster
+            .spawn_slots(state, shutdown_tx, &cfg, &snap, &clips)
+            .await;
+        cluster
     }
 
-    pub async fn update_all(
-        &self,
+    async fn spawn_slots(
+        &mut self,
+        state: Arc<Mutex<DaemonState>>,
+        shutdown_tx: tokio::sync::watch::Sender<bool>,
         cfg: &KairoConfig,
         snap: &TelemetrySnapshot,
         clips: &[ClipboardEntry],
     ) {
+        let order = reversed_spawn_order(cfg);
+        let any_active = compute_any_widget_active(cfg, snap, self.gnome_extension_active);
+        self.spawned_widgets = cfg.top_bar.widgets.clone();
+
+        for slot in order {
+            let render = compute_slot_render(
+                slot,
+                cfg,
+                snap,
+                clips,
+                self.gnome_extension_active,
+                any_active,
+            );
+            let tray = KairoItemTray {
+                slot,
+                state: state.clone(),
+                icon_theme_dir: self.icon_theme_dir.clone(),
+                render,
+                shutdown_tx: shutdown_tx.clone(),
+                tray_notify: self.tray_notify.clone(),
+            };
+            if let Ok(handle) = tray.assume_sni_available(true).spawn().await {
+                self.handles.push((slot, handle));
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    pub async fn sync(
+        &mut self,
+        state: Arc<Mutex<DaemonState>>,
+        shutdown_tx: tokio::sync::watch::Sender<bool>,
+        cfg: &KairoConfig,
+        snap: &TelemetrySnapshot,
+        clips: &[ClipboardEntry],
+    ) {
+        // If widget order changed, cleanly respawn in the new reversed order so
+        // `ubuntu-appindicators` reflects the user's exact top-bar ordering.
+        if order_changed(&self.spawned_widgets, &cfg.top_bar.widgets) {
+            for (_, handle) in self.handles.drain(..) {
+                handle.shutdown().await;
+            }
+            self.spawn_slots(state, shutdown_tx, cfg, snap, clips).await;
+            return;
+        }
+
+        let any_active = compute_any_widget_active(cfg, snap, self.gnome_extension_active);
         for (slot, handle) in &self.handles {
-            let next_render =
-                compute_slot_render(*slot, cfg, snap, clips, self.gnome_extension_active);
+            let next_render = compute_slot_render(
+                *slot,
+                cfg,
+                snap,
+                clips,
+                self.gnome_extension_active,
+                any_active,
+            );
             let _ = handle
                 .update(move |t| {
                     t.render = next_render;
@@ -430,12 +514,80 @@ impl TrayCluster {
     }
 }
 
+fn order_changed(prev: &[TopBarWidget], next: &[TopBarWidget]) -> bool {
+    // Only respawn when relative ordering of shared visible widgets actually changes,
+    // or a widget is re-enabled at a specific relative position. Toggling off keeps `Status::Passive`.
+    let common_prev: Vec<TopBarWidget> =
+        prev.iter().copied().filter(|w| next.contains(w)).collect();
+    let common_next: Vec<TopBarWidget> =
+        next.iter().copied().filter(|w| prev.contains(w)).collect();
+    if common_prev != common_next {
+        return true;
+    }
+    // Also respawn if any newly added widget sits before existing ones
+    next.iter().any(|w| !prev.contains(w)) && next != prev
+}
+
+fn reversed_spawn_order(cfg: &KairoConfig) -> Vec<TraySlot> {
+    let mut forward = Vec::new();
+    for &w in &cfg.top_bar.widgets {
+        let slot = TraySlot::from_widget(w);
+        if !forward.contains(&slot) {
+            forward.push(slot);
+        }
+    }
+    for &w in TopBarWidget::all() {
+        let slot = TraySlot::from_widget(w);
+        if !forward.contains(&slot) {
+            forward.push(slot);
+        }
+    }
+    forward.push(TraySlot::HubFallback);
+    forward.reverse();
+    forward
+}
+
+fn compute_any_widget_active(
+    cfg: &KairoConfig,
+    snap: &TelemetrySnapshot,
+    gnome_extension_active: bool,
+) -> bool {
+    let suppress_tray_widgets = match cfg.top_bar.mode {
+        TopBarMode::GnomeExtension => true,
+        TopBarMode::TrayOnly => false,
+        TopBarMode::Auto => gnome_extension_active,
+    };
+    if suppress_tray_widgets {
+        return false;
+    }
+    cfg.top_bar.widgets.iter().any(|w| match w {
+        TopBarWidget::Cpu => snap.cpu.is_some(),
+        TopBarWidget::Memory => snap.memory.is_some(),
+        TopBarWidget::Temperature => snap
+            .thermals
+            .as_ref()
+            .is_some_and(|t| t.primary_celsius.is_some()),
+        TopBarWidget::NetworkDown | TopBarWidget::NetworkUp => snap.network.is_some(),
+        TopBarWidget::Disk => snap
+            .disks
+            .as_ref()
+            .is_some_and(|d| d.primary_used_pct.is_some()),
+        TopBarWidget::Battery => snap.power.as_ref().is_some_and(|p| !p.batteries.is_empty()),
+        TopBarWidget::KeepAwake => cfg.is_enabled(kairo_core::features::KairoFeature::KeepAwake),
+        TopBarWidget::MicMute => snap.mic_muted.is_some(),
+        TopBarWidget::Clipboard => {
+            cfg.is_enabled(kairo_core::features::KairoFeature::ClipboardHistory)
+        }
+    })
+}
+
 pub fn compute_slot_render(
     slot: TraySlot,
     cfg: &KairoConfig,
     snap: &TelemetrySnapshot,
     clips: &[ClipboardEntry],
     gnome_extension_active: bool,
+    any_widget_active: bool,
 ) -> TrayRenderState {
     let suppress_tray_widgets = match cfg.top_bar.mode {
         TopBarMode::GnomeExtension => true,
@@ -444,6 +596,12 @@ pub fn compute_slot_render(
     };
 
     let has = |w: TopBarWidget| cfg.top_bar.widgets.contains(&w);
+    let order_idx = slot
+        .to_widget()
+        .and_then(|w| cfg.top_bar.widgets.iter().position(|x| *x == w))
+        .map(|i| ((i + 1) * 10) as u32)
+        .unwrap_or(200);
+
     let ka_active = snap.keep_awake.active;
     let mic_muted = snap.mic_muted.unwrap_or(false);
     let clip_priv = snap.clipboard_private;
@@ -616,7 +774,9 @@ pub fn compute_slot_render(
                 }
             }
             TraySlot::HubFallback => {
-                active = false;
+                active = !any_widget_active;
+                icon_name = "io.github.abushyedhemel.Kairo-symbolic".to_string();
+                tooltip = snap.top_bar_summary.clone();
             }
         }
     } else if slot == TraySlot::HubFallback {
@@ -627,6 +787,7 @@ pub fn compute_slot_render(
 
     TrayRenderState {
         active,
+        order_idx,
         label,
         guide,
         icon_name,

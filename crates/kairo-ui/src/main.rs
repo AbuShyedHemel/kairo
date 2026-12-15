@@ -6,11 +6,12 @@ mod views;
 
 use anyhow::Result;
 use clap::Parser;
-use cli::{Cli, Commands};
+use cli::{Cli, Commands, TopbarAction};
 use dbus_client::KairoClient;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{CssProvider, gdk, gio};
+use kairo_core::config::TopBarWidget;
 use kairo_core::url_cleaner::clean_url;
 use libadwaita as adw;
 use std::cell::RefCell;
@@ -22,6 +23,7 @@ use views::mixer_tab::MixerTab;
 use views::settings_window::SettingsTab;
 use views::system_tab::SystemTab;
 use views::tools_tab::ToolsTab;
+use views::topbar_tab::TopBarTab;
 
 const APP_ID: &str = "io.github.abushyedhemel.Kairo";
 
@@ -34,6 +36,8 @@ fn main() -> Result<()> {
 
     let initial_tab = if args.settings {
         "settings".to_string()
+    } else if args.topbar {
+        "topbar".to_string()
     } else {
         args.panel.unwrap_or_else(|| "system".to_string())
     };
@@ -55,6 +59,8 @@ fn main() -> Result<()> {
             let s = args[idx].to_string_lossy();
             if s == "--settings" {
                 target_tab = "settings".to_string();
+            } else if s == "--topbar" {
+                target_tab = "topbar".to_string();
             } else if let Some(val) = s.strip_prefix("--panel=") {
                 target_tab = val.to_string();
             } else if s == "--panel"
@@ -126,6 +132,42 @@ fn run_cli_command(cmd: Commands) -> Result<()> {
             client.set_feature_enabled(&id, on)?;
             println!("{id}: {}", if on { "enabled" } else { "disabled" });
         }
+        Commands::Topbar { action } => {
+            let client = KairoClient::connect_or_spawn()?;
+            let mut cfg = client.config()?;
+            match action {
+                TopbarAction::List => {
+                    for w in TopBarWidget::all() {
+                        let shown = cfg.top_bar.widgets.contains(w);
+                        println!(
+                            "{:<14} {:<22} {}",
+                            w.id(),
+                            w.label(),
+                            if shown { "[shown]" } else { "[hidden]" }
+                        );
+                    }
+                }
+                TopbarAction::Show { id } => {
+                    let Some(w) = TopBarWidget::from_id(&id) else {
+                        anyhow::bail!("Unknown topbar widget '{id}'. Run `kairo topbar list`.");
+                    };
+                    if !cfg.top_bar.widgets.contains(&w) {
+                        cfg.top_bar.widgets.push(w);
+                    }
+                    cfg.set_enabled(w.required_feature(), true);
+                    client.save_config(&cfg)?;
+                    println!("Shown on top bar: {}", w.id());
+                }
+                TopbarAction::Hide { id } => {
+                    let Some(w) = TopBarWidget::from_id(&id) else {
+                        anyhow::bail!("Unknown topbar widget '{id}'. Run `kairo topbar list`.");
+                    };
+                    cfg.top_bar.widgets.retain(|item| *item != w);
+                    client.save_config(&cfg)?;
+                    println!("Hidden from top bar: {}", w.id());
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -157,6 +199,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
     let mixer_tab = MixerTab::new(client.clone(), toast_overlay.clone());
     let energy_tab = EnergyTab::new(client.clone(), toast_overlay.clone());
     let tools_tab = ToolsTab::new(client.clone(), toast_overlay.clone());
+    let topbar_tab = TopBarTab::new(client.clone(), toast_overlay.clone());
     let settings_tab = SettingsTab::new(client.clone(), toast_overlay.clone());
 
     stack.add_titled_with_icon(
@@ -188,6 +231,12 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
         Some("tools"),
         "Tools",
         "applications-utilities-symbolic",
+    );
+    stack.add_titled_with_icon(
+        &topbar_tab.root,
+        Some("topbar"),
+        "Top Bar",
+        "preferences-desktop-display-symbolic",
     );
     stack.add_titled_with_icon(
         &settings_tab.root,
@@ -259,6 +308,8 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
     let clip_switch = clipboard_tab.clone();
     let mix_switch = mixer_tab.clone();
     let tools_switch = tools_tab.clone();
+    let topbar_switch = topbar_tab.clone();
+    let settings_switch = settings_tab.clone();
     stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
         Some("clipboard") => clip_switch.reload(),
         Some("mixer") => mix_switch.reload(),
@@ -266,6 +317,8 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
             tools_switch.reload_snippets();
             tools_switch.reload_cleaner();
         }
+        Some("topbar") => topbar_switch.reload(),
+        Some("settings") => settings_switch.reload(),
         _ => {}
     });
 

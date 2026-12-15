@@ -7,3 +7,4 @@ pub mod settings_window;
 pub mod sparkline;
 pub mod system_tab;
 pub mod tools_tab;
+pub mod topbar_tab;

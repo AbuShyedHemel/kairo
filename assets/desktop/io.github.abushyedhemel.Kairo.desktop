@@ -10,7 +10,7 @@ Categories=System;Utility;Monitor;GTK;
 Keywords=system;monitor;cpu;ram;temperature;clipboard;audio;mixer;caffeine;brightness;snippets;
 StartupNotify=true
 X-GNOME-UsesNotifications=true
-Actions=SystemMonitor;Clipboard;Mixer;Settings;
+Actions=SystemMonitor;Clipboard;Mixer;TopBar;Settings;
 
 [Desktop Action SystemMonitor]
 Name=Open System Monitor
@@ -23,6 +23,10 @@ Exec=kairo --panel clipboard
 [Desktop Action Mixer]
 Name=Open Audio Mixer
 Exec=kairo --panel mixer
+
+[Desktop Action TopBar]
+Name=Configure Top Bar Items
+Exec=kairo --topbar
 
 [Desktop Action Settings]
 Name=Open Features Hub & Settings
