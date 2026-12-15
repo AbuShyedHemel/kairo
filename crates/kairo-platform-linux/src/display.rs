@@ -62,23 +62,29 @@ impl DisplayBackend for LinuxDisplayBackend {
             .unwrap_or(100)
             .max(1);
             let raw = ((pct as f32 / 100.0) * max as f32).round() as u32;
-            let conn = zbus::blocking::Connection::system()?;
-            let mgr = zbus::blocking::Proxy::new(
-                &conn,
-                "org.freedesktop.login1",
-                "/org/freedesktop/login1",
-                "org.freedesktop.login1.Manager",
-            )?;
-            let session_path: zbus::zvariant::OwnedObjectPath =
-                mgr.call("GetSession", &("auto",))?;
-            let session = zbus::blocking::Proxy::new(
-                &conn,
-                "org.freedesktop.login1",
-                session_path.as_str(),
-                "org.freedesktop.login1.Session",
-            )?;
-            let _: () = session.call("SetBrightness", &("backlight", dev, raw))?;
-            return Ok(());
+            let dev_owned = dev.to_string();
+            return std::thread::spawn(move || -> Result<()> {
+                let conn = zbus::blocking::Connection::system()?;
+                let mgr = zbus::blocking::Proxy::new(
+                    &conn,
+                    "org.freedesktop.login1",
+                    "/org/freedesktop/login1",
+                    "org.freedesktop.login1.Manager",
+                )?;
+                let session_path: zbus::zvariant::OwnedObjectPath =
+                    mgr.call("GetSession", &("auto",))?;
+                let session = zbus::blocking::Proxy::new(
+                    &conn,
+                    "org.freedesktop.login1",
+                    session_path.as_str(),
+                    "org.freedesktop.login1.Session",
+                )?;
+                let _: () =
+                    session.call("SetBrightness", &("backlight", dev_owned.as_str(), raw))?;
+                Ok(())
+            })
+            .join()
+            .map_err(|_| anyhow::anyhow!("Brightness D-Bus thread panicked"))?;
         }
 
         if let Some(disp) = monitor_id.strip_prefix("ddc:") {

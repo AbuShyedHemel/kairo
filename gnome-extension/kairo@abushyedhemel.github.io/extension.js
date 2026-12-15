@@ -88,9 +88,10 @@ function formatTemp(celsius, unitMode) {
 
 const KairoPanelIndicator = GObject.registerClass(
 class KairoPanelIndicator extends PanelMenu.Button {
-    _init() {
+    _init(extensionPath) {
         super._init(0.0, 'Kairo Top Bar');
 
+        this._extPath = extensionPath;
         this._proxy = null;
         this._snapshotSignalId = null;
         this._featuresSignalId = null;
@@ -140,13 +141,13 @@ class KairoPanelIndicator extends PanelMenu.Button {
         this._pills.set('fallback', { pill, icon, label });
     }
 
-    _ensurePill(key, iconName, withLabel) {
+    _ensurePill(key, iconFile, withLabel) {
         if (this._pills.has(key)) {
             return this._pills.get(key);
         }
         const pill = new St.BoxLayout({ style_class: 'kairo-pill' });
         const icon = new St.Icon({
-            icon_name: iconName,
+            gicon: Gio.icon_new_for_string(`${this._extPath}/icons/${iconFile}.svg`),
             style_class: 'system-status-icon kairo-pill-icon',
         });
         pill.add_child(icon);
@@ -292,16 +293,16 @@ class KairoPanelIndicator extends PanelMenu.Button {
 
         const activeKeys = [];
         const candidates = [
-            ['cpu', Boolean(snap.cpu), 'processor-symbolic', () => `${Math.round(snap.cpu.total_pct)}%`],
-            ['memory', Boolean(snap.memory), 'drive-harddisk-solidstate-symbolic', () => `${Math.round(snap.memory.used_pct)}%`],
-            ['temperature', Boolean(snap.thermals), 'temperature-symbolic', () => formatTemp(snap.thermals.primary_celsius, tempUnit)],
-            ['network-down', Boolean(snap.network), 'go-down-symbolic', () => formatRate(snap.network.rx_bytes_per_sec, netUnit)],
-            ['network-up', Boolean(snap.network), 'go-up-symbolic', () => formatRate(snap.network.tx_bytes_per_sec, netUnit)],
-            ['disk', Boolean(snap.disks), 'drive-harddisk-symbolic', () => snap.disks.primary_used_pct != null ? `${Math.round(snap.disks.primary_used_pct)}%` : 'N/A'],
-            ['battery', Boolean(snap.power?.batteries?.length), 'battery-good-symbolic', () => `${Math.round(snap.power.batteries[0].capacity_pct)}%`],
-            ['keep-awake', true, snap.keep_awake?.active ? 'cafe-hot-symbolic' : 'night-light-symbolic', null],
-            ['mic-mute', snap.mic_muted !== null && snap.mic_muted !== undefined, snap.mic_muted ? 'microphone-sensitivity-muted-symbolic' : 'audio-input-microphone-symbolic', null],
-            ['clipboard', true, 'edit-paste-symbolic', null],
+            ['cpu', Boolean(snap.cpu), 'kairo-cpu-symbolic', () => `${Math.round(snap.cpu.total_pct)}%`],
+            ['memory', Boolean(snap.memory), 'kairo-ram-symbolic', () => `${Math.round(snap.memory.used_pct)}%`],
+            ['temperature', Boolean(snap.thermals), 'kairo-temp-symbolic', () => formatTemp(snap.thermals.primary_celsius, tempUnit)],
+            ['network-down', Boolean(snap.network), 'kairo-down-symbolic', () => formatRate(snap.network.rx_bytes_per_sec, netUnit)],
+            ['network-up', Boolean(snap.network), 'kairo-up-symbolic', () => formatRate(snap.network.tx_bytes_per_sec, netUnit)],
+            ['disk', Boolean(snap.disks), 'kairo-disk-symbolic', () => snap.disks.primary_used_pct != null ? `${Math.round(snap.disks.primary_used_pct)}%` : 'N/A'],
+            ['battery', Boolean(snap.power?.batteries?.length), 'kairo-battery-symbolic', () => `${Math.round(snap.power.batteries[0].capacity_pct)}%`],
+            ['keep-awake', true, 'kairo-awake-symbolic', null],
+            ['mic-mute', snap.mic_muted !== null && snap.mic_muted !== undefined, snap.mic_muted ? 'kairo-mic-muted-symbolic' : 'kairo-mic-symbolic', null],
+            ['clipboard', true, 'kairo-clipboard-symbolic', null],
         ];
 
         const wantedOrder = widgets.filter((w) =>
@@ -321,11 +322,11 @@ class KairoPanelIndicator extends PanelMenu.Button {
         }
 
         for (const key of wantedOrder) {
-            const [, , iconName, labelFn] = candidates.find(([k]) => k === key);
+            const [, , iconFile, labelFn] = candidates.find(([k]) => k === key);
             const pillObj = this._pills.get(key);
             if (!pillObj) continue;
             pillObj.icon.visible = showIcons;
-            pillObj.icon.icon_name = iconName;
+            pillObj.icon.gicon = Gio.icon_new_for_string(`${this._extPath}/icons/${iconFile}.svg`);
             if (pillObj.label && labelFn) {
                 pillObj.label.set_text(labelFn());
             }
@@ -449,7 +450,7 @@ class KairoPanelIndicator extends PanelMenu.Button {
 
 export default class KairoTopBarExtension extends Extension {
     enable() {
-        this._indicator = new KairoPanelIndicator();
+        this._indicator = new KairoPanelIndicator(this.path);
         Main.panel.addToStatusArea('kairo-topbar', this._indicator, 1, 'right');
     }
 

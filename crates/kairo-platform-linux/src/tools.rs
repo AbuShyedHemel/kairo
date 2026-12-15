@@ -25,56 +25,72 @@ impl LinuxPowerAndTools {
     }
 }
 
+fn run_off_tokio<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    std::thread::spawn(f)
+        .join()
+        .map_err(|_| anyhow::anyhow!("D-Bus worker thread panicked"))?
+}
+
 impl PowerAndToolsBackend for LinuxPowerAndTools {
     fn set_keep_awake(&self, active: bool, reason: &str) -> Result<Option<u32>> {
         if !active {
             return Ok(None);
         }
-        let conn = zbus::blocking::Connection::session()?;
-        // Try GNOME SessionManager Inhibit first (inhibits idle + suspend = flags 12)
-        if let Ok(proxy) = zbus::blocking::Proxy::new(
-            &conn,
-            "org.gnome.SessionManager",
-            "/org/gnome/SessionManager",
-            "org.gnome.SessionManager",
-        ) && let Ok(cookie) = proxy.call::<_, _, u32>(
-            "Inhibit",
-            &("io.github.abushyedhemel.Kairo", 0u32, reason, 12u32),
-        ) {
-            return Ok(Some(cookie));
-        }
+        let reason_owned = reason.to_string();
+        run_off_tokio(move || {
+            let conn = zbus::blocking::Connection::session()?;
+            // Try GNOME SessionManager Inhibit first (inhibits idle + suspend = flags 12)
+            if let Ok(proxy) = zbus::blocking::Proxy::new(
+                &conn,
+                "org.gnome.SessionManager",
+                "/org/gnome/SessionManager",
+                "org.gnome.SessionManager",
+            ) && let Ok(cookie) = proxy.call::<_, _, u32>(
+                "Inhibit",
+                &(
+                    "io.github.abushyedhemel.Kairo",
+                    0u32,
+                    reason_owned.as_str(),
+                    12u32,
+                ),
+            ) {
+                return Ok(Some(cookie));
+            }
 
-        // Standard Freedesktop ScreenSaver fallback (KDE/XFCE/Cinnamon)
-        let proxy = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.ScreenSaver",
-            "/org/freedesktop/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
-        )?;
-        let cookie: u32 = proxy.call("Inhibit", &("Kairo", reason))?;
-        Ok(Some(cookie))
+            // Standard Freedesktop ScreenSaver fallback (KDE/XFCE/Cinnamon)
+            let proxy = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+            )?;
+            let cookie: u32 = proxy.call("Inhibit", &("Kairo", reason_owned.as_str()))?;
+            Ok(Some(cookie))
+        })
     }
 
     fn release_keep_awake(&self, cookie: u32) -> Result<()> {
-        let conn = zbus::blocking::Connection::session()?;
-        if let Ok(proxy) = zbus::blocking::Proxy::new(
-            &conn,
-            "org.gnome.SessionManager",
-            "/org/gnome/SessionManager",
-            "org.gnome.SessionManager",
-        ) && proxy.call::<_, _, ()>("Uninhibit", &(cookie,)).is_ok()
-        {
-            return Ok(());
-        }
+        run_off_tokio(move || {
+            let conn = zbus::blocking::Connection::session()?;
+            if let Ok(proxy) = zbus::blocking::Proxy::new(
+                &conn,
+                "org.gnome.SessionManager",
+                "/org/gnome/SessionManager",
+                "org.gnome.SessionManager",
+            ) && proxy.call::<_, _, ()>("Uninhibit", &(cookie,)).is_ok()
+            {
+                return Ok(());
+            }
 
-        let proxy = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.ScreenSaver",
-            "/org/freedesktop/ScreenSaver",
-            "org.freedesktop.ScreenSaver",
-        )?;
-        let _: () = proxy.call("UnInhibit", &(cookie,))?;
-        Ok(())
+            let proxy = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+            )?;
+            let _: () = proxy.call("UnInhibit", &(cookie,))?;
+            Ok(())
+        })
     }
 
     fn quick_toggle_state(&self) -> Result<QuickToggleState> {
@@ -175,95 +191,105 @@ impl PowerAndToolsBackend for LinuxPowerAndTools {
     }
 
     fn pick_color(&self) -> Result<ColorPickResult> {
-        let conn = zbus::blocking::Connection::session()?;
-        let portal = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.portal.Desktop",
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Screenshot",
-        )?;
-        let token = format!("kairo_{}", std::process::id());
-        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-        opts.insert("handle_token", Value::from(token.as_str()));
+        run_off_tokio(|| {
+            let conn = zbus::blocking::Connection::session()?;
+            let portal = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Screenshot",
+            )?;
+            let token = format!("kairo_{}", std::process::id());
+            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+            opts.insert("handle_token", Value::from(token.as_str()));
 
-        let req_path: zbus::zvariant::OwnedObjectPath = portal.call("PickColor", &("", opts))?;
-        let req_proxy = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.portal.Desktop",
-            req_path.as_str(),
-            "org.freedesktop.portal.Request",
-        )?;
-        let mut stream = req_proxy.receive_signal("Response")?;
-        let Some(msg) = stream.next() else {
-            bail!("Portal PickColor canceled");
-        };
-        let (code, results): (u32, HashMap<String, zbus::zvariant::OwnedValue>) =
-            msg.body().deserialize()?;
-        if code != 0 {
-            bail!("Color picker canceled");
-        }
-        let color_val = results
-            .get("color")
-            .ok_or_else(|| anyhow::anyhow!("Portal response missing color"))?;
-        let (r, g, b): (f64, f64, f64) = color_val.clone().try_into()?;
-        Ok(format_srgb_color(r, g, b))
+            let req_path: zbus::zvariant::OwnedObjectPath =
+                portal.call("PickColor", &("", opts))?;
+            let req_proxy = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.portal.Desktop",
+                req_path.as_str(),
+                "org.freedesktop.portal.Request",
+            )?;
+            let mut stream = req_proxy.receive_signal("Response")?;
+            let Some(msg) = stream.next() else {
+                bail!("Portal PickColor canceled");
+            };
+            let (code, results): (u32, HashMap<String, zbus::zvariant::OwnedValue>) =
+                msg.body().deserialize()?;
+            if code != 0 {
+                bail!("Color picker canceled");
+            }
+            let color_val = results
+                .get("color")
+                .ok_or_else(|| anyhow::anyhow!("Portal response missing color"))?;
+            let (r, g, b): (f64, f64, f64) = color_val.clone().try_into()?;
+            Ok(format_srgb_color(r, g, b))
+        })
     }
 
     fn take_screenshot(&self) -> Result<Option<String>> {
-        let conn = zbus::blocking::Connection::session()?;
-        let portal = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.portal.Desktop",
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Screenshot",
-        )?;
-        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-        opts.insert("interactive", Value::from(true));
-        let req_path: zbus::zvariant::OwnedObjectPath = portal.call("Screenshot", &("", opts))?;
-        let req_proxy = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.portal.Desktop",
-            req_path.as_str(),
-            "org.freedesktop.portal.Request",
-        )?;
-        let mut stream = req_proxy.receive_signal("Response")?;
-        if let Some(msg) = stream.next() {
-            let (code, results): (u32, HashMap<String, zbus::zvariant::OwnedValue>) =
-                msg.body().deserialize()?;
-            if code == 0
-                && let Some(uri_val) = results.get("uri")
-                && let Ok(uri) = String::try_from(uri_val.clone())
-            {
-                return Ok(Some(uri));
+        run_off_tokio(|| {
+            let conn = zbus::blocking::Connection::session()?;
+            let portal = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Screenshot",
+            )?;
+            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+            opts.insert("interactive", Value::from(true));
+            let req_path: zbus::zvariant::OwnedObjectPath =
+                portal.call("Screenshot", &("", opts))?;
+            let req_proxy = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.portal.Desktop",
+                req_path.as_str(),
+                "org.freedesktop.portal.Request",
+            )?;
+            let mut stream = req_proxy.receive_signal("Response")?;
+            if let Some(msg) = stream.next() {
+                let (code, results): (u32, HashMap<String, zbus::zvariant::OwnedValue>) =
+                    msg.body().deserialize()?;
+                if code == 0
+                    && let Some(uri_val) = results.get("uri")
+                    && let Ok(uri) = String::try_from(uri_val.clone())
+                {
+                    return Ok(Some(uri));
+                }
             }
-        }
-        Ok(None)
+            Ok(None)
+        })
     }
 
     fn send_notification(&self, title: &str, body: &str) -> Result<()> {
-        let conn = zbus::blocking::Connection::session()?;
-        let proxy = zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-        )?;
-        let actions: Vec<&str> = Vec::new();
-        let hints: HashMap<&str, Value<'_>> = HashMap::new();
-        let _: u32 = proxy.call(
-            "Notify",
-            &(
-                "Kairo",
-                0u32,
-                "io.github.abushyedhemel.Kairo",
-                title,
-                body,
-                actions,
-                hints,
-                4000i32,
-            ),
-        )?;
-        Ok(())
+        let title_owned = title.to_string();
+        let body_owned = body.to_string();
+        run_off_tokio(move || {
+            let conn = zbus::blocking::Connection::session()?;
+            let proxy = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+            )?;
+            let actions: Vec<&str> = Vec::new();
+            let hints: HashMap<&str, Value<'_>> = HashMap::new();
+            let _: u32 = proxy.call(
+                "Notify",
+                &(
+                    "Kairo",
+                    0u32,
+                    "io.github.abushyedhemel.Kairo",
+                    title_owned.as_str(),
+                    body_owned.as_str(),
+                    actions,
+                    hints,
+                    4000i32,
+                ),
+            )?;
+            Ok(())
+        })
     }
 
     fn scan_cleaner_targets(&self) -> Result<Vec<CleanerTarget>> {

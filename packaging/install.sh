@@ -48,6 +48,8 @@ install -m 0644 "$ROOT_DIR/assets/icons/io.github.abushyedhemel.Kairo.svg" \
   "$SHARE_DIR/icons/hicolor/scalable/apps/io.github.abushyedhemel.Kairo.svg"
 install -m 0644 "$ROOT_DIR/assets/icons/io.github.abushyedhemel.Kairo-symbolic.svg" \
   "$SHARE_DIR/icons/hicolor/symbolic/apps/io.github.abushyedhemel.Kairo-symbolic.svg"
+install -m 0644 "$ROOT_DIR/assets/icons/status/"*.svg \
+  "$SHARE_DIR/icons/hicolor/symbolic/apps/"
 
 for size in 16 24 32 48 64 128 256 512; do
   mkdir -p "$SHARE_DIR/icons/hicolor/${size}x${size}/apps"

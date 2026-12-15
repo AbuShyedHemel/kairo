@@ -1,0 +1,11 @@
+[Icon Theme]
+Name=hicolor
+Comment=Kairo fallback symbolic icon theme
+Directories=scalable/status
+
+[scalable/status]
+Size=16
+Type=Scalable
+MinSize=16
+MaxSize=256
+Context=Status

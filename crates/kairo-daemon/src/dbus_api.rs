@@ -9,6 +9,7 @@ use kairo_platform::{AudioBackend, DisplayBackend, PowerAndToolsBackend, Process
 use serde::Serialize;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
 use zbus::interface;
 use zbus::object_server::SignalEmitter;
 
@@ -25,6 +26,7 @@ struct FeatureDto {
 
 pub struct KairoDbusService {
     pub state: Arc<Mutex<DaemonState>>,
+    pub tray_notify: Arc<Notify>,
 }
 
 #[interface(name = "io.github.abushyedhemel.Kairo.Daemon")]
@@ -80,6 +82,7 @@ impl KairoDbusService {
         };
         let _ = Self::features_changed(&ctxt).await;
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         snap_json
     }
 
@@ -96,6 +99,7 @@ impl KairoDbusService {
         };
         let _ = Self::features_changed(&ctxt).await;
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         snap_json
     }
 
@@ -119,6 +123,7 @@ impl KairoDbusService {
         };
         let _ = Self::features_changed(&ctxt).await;
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         true
     }
 
@@ -144,6 +149,7 @@ impl KairoDbusService {
         };
         if changed {
             let _ = Self::clipboard_changed(&ctxt, count).await;
+            self.tray_notify.notify_one();
         }
         changed
     }
@@ -170,6 +176,7 @@ impl KairoDbusService {
             (res, guard.snapshot.clipboard_count as u32)
         };
         let _ = Self::clipboard_changed(&ctxt, count).await;
+        self.tray_notify.notify_one();
         ok
     }
 
@@ -185,6 +192,7 @@ impl KairoDbusService {
             (del, guard.snapshot.clipboard_count as u32)
         };
         let _ = Self::clipboard_changed(&ctxt, count).await;
+        self.tray_notify.notify_one();
         deleted
     }
 
@@ -201,6 +209,7 @@ impl KairoDbusService {
             serde_json::to_string(&guard.snapshot).unwrap_or_else(|_| "{}".to_string())
         };
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         true
     }
 
@@ -240,6 +249,7 @@ impl KairoDbusService {
             (m, s)
         };
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         muted
     }
 
@@ -256,6 +266,7 @@ impl KairoDbusService {
             (ka, s)
         };
         let _ = Self::snapshot_updated(&ctxt, &snap_json).await;
+        self.tray_notify.notify_one();
         ka_json
     }
 
