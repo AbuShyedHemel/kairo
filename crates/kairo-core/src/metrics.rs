@@ -247,6 +247,77 @@ pub fn format_temp(celsius: f32, unit: TempUnit) -> String {
     }
 }
 
+/// Fixed-width figure-space padded percentage for top-bar indicators to minimize panel jitter.
+pub fn format_pct_fixed(pct: f32) -> String {
+    let val = pct.clamp(0.0, 100.0).round() as u32;
+    if val < 10 {
+        format!("\u{2007}{val}%")
+    } else {
+        format!("{val}%")
+    }
+}
+
+/// Fixed-width figure-space padded temperature for top-bar indicators.
+pub fn format_temp_fixed(celsius: f32, unit: TempUnit) -> String {
+    let val = match unit {
+        TempUnit::Celsius => celsius.round() as i32,
+        TempUnit::Fahrenheit => (celsius * 9.0 / 5.0 + 32.0).round() as i32,
+    };
+    let suffix = match unit {
+        TempUnit::Celsius => "°C",
+        TempUnit::Fahrenheit => "°F",
+    };
+    if (0..10).contains(&val) {
+        format!("\u{2007}{val}{suffix}")
+    } else {
+        format!("{val}{suffix}")
+    }
+}
+
+/// Fixed-width compact network rate for top-bar indicators (consistent character width).
+pub fn format_rate_compact(bytes_per_sec: f64, unit: NetUnit) -> String {
+    let val = match unit {
+        NetUnit::BytesPerSec => bytes_per_sec.max(0.0),
+        NetUnit::BitsPerSec => (bytes_per_sec * 8.0).max(0.0),
+    };
+    let (b_u, k_u, m_u, g_u) = match unit {
+        NetUnit::BytesPerSec => ("B/s", "K/s", "M/s", "G/s"),
+        NetUnit::BitsPerSec => ("b/s", "Kb", "Mb", "Gb"),
+    };
+
+    if val < 1000.0 {
+        let n = val.round() as u32;
+        if n < 10 {
+            format!("\u{2007}\u{2007}{n} {b_u}")
+        } else if n < 100 {
+            format!("\u{2007}{n} {b_u}")
+        } else {
+            format!("{n} {b_u}")
+        }
+    } else if val < 1024.0 * 1024.0 {
+        let kb = val / 1024.0;
+        if kb < 10.0 {
+            format!("\u{2007}{kb:.1} {k_u}")
+        } else if kb < 100.0 {
+            format!("{kb:.1} {k_u}")
+        } else {
+            format!("\u{2007}{kb:.0} {k_u}")
+        }
+    } else if val < 1024.0 * 1024.0 * 1024.0 {
+        let mb = val / (1024.0 * 1024.0);
+        if mb < 10.0 {
+            format!("\u{2007}{mb:.1} {m_u}")
+        } else if mb < 100.0 {
+            format!("{mb:.1} {m_u}")
+        } else {
+            format!("\u{2007}{mb:.0} {m_u}")
+        }
+    } else {
+        let gb = val / (1024.0 * 1024.0 * 1024.0);
+        format!("{gb:.1} {g_u}")
+    }
+}
+
 pub fn format_rate(bytes_per_sec: f64, unit: NetUnit) -> String {
     let val = match unit {
         NetUnit::BytesPerSec => bytes_per_sec,
@@ -309,5 +380,15 @@ mod tests {
         assert_eq!(format_rate(2048.0, NetUnit::BytesPerSec), "2.0 KB/s");
         assert_eq!(format_rate(1_572_864.0, NetUnit::BytesPerSec), "1.5 MB/s");
         assert_eq!(format_temp(51.4, TempUnit::Celsius), "51°C");
+        assert_eq!(format_pct_fixed(7.2), "\u{2007}7%");
+        assert_eq!(format_pct_fixed(49.0), "49%");
+        assert_eq!(
+            format_rate_compact(58.0, NetUnit::BytesPerSec),
+            "\u{2007}58 B/s"
+        );
+        assert_eq!(
+            format_rate_compact(1331.2, NetUnit::BytesPerSec),
+            "\u{2007}1.3 K/s"
+        );
     }
 }

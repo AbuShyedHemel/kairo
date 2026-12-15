@@ -119,7 +119,7 @@ async fn main() -> Result<()> {
             }
         }
 
-        let (cfg, snap, snap_json, clips) = {
+        let (cfg, snap, snap_json) = {
             let mut guard = state.lock().unwrap();
             let snap = if only_tray_refresh {
                 guard.snapshot.clone()
@@ -127,8 +127,7 @@ async fn main() -> Result<()> {
                 guard.tick_sample()
             };
             let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
-            let clips = guard.clipboard.query("", false, 6).unwrap_or_default();
-            (guard.config.clone(), snap, json, clips)
+            (guard.config.clone(), snap, json)
         };
 
         if !only_tray_refresh
@@ -141,7 +140,7 @@ async fn main() -> Result<()> {
         }
 
         tray_cluster
-            .sync(state.clone(), shutdown_tx.clone(), &cfg, &snap, &clips)
+            .sync(state.clone(), shutdown_tx.clone(), &cfg, &snap, &[])
             .await;
     }
 
