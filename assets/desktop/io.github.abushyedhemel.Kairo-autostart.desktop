@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kairo Daemon
+Comment=Lightweight background system monitor, clipboard history, and top-bar tray service
+Exec=kairo-daemon
+Icon=io.github.abushyedhemel.Kairo
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=GNOME;KDE;XFCE;LXQt;MATE;Cinnamon;Sway;Hyprland;

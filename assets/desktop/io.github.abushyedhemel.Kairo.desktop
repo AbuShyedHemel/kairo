@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=Kairo
+GenericName=Modular Top-Bar & System Utility Suite
+Comment=Lightweight modular system monitor, clipboard history, audio mixer, and everyday Linux tools
+Exec=kairo
+Icon=io.github.abushyedhemel.Kairo
+Terminal=false
+Categories=System;Utility;Monitor;GTK;
+Keywords=system;monitor;cpu;ram;temperature;clipboard;audio;mixer;caffeine;brightness;snippets;
+StartupNotify=true
+X-GNOME-UsesNotifications=true
+Actions=SystemMonitor;Clipboard;Mixer;Settings;
+
+[Desktop Action SystemMonitor]
+Name=Open System Monitor
+Exec=kairo --panel system
+
+[Desktop Action Clipboard]
+Name=Open Clipboard History
+Exec=kairo --panel clipboard
+
+[Desktop Action Mixer]
+Name=Open Audio Mixer
+Exec=kairo --panel mixer
+
+[Desktop Action Settings]
+Name=Open Features Hub & Settings
+Exec=kairo --settings

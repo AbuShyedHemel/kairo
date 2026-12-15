@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a crash, inaccurate sensor reading, or unexpected behavior in Kairo
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Linux Environment
+      description: Output of `cat /etc/os-release | head -n 4`, desktop environment (`echo $XDG_CURRENT_DESKTOP`), session (`echo $XDG_SESSION_TYPE`), and `kairo --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+    validations:
+      required: true

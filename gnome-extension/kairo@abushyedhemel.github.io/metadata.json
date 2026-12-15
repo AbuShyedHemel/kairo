@@ -1,0 +1,15 @@
+{
+  "uuid": "kairo@abushyedhemel.github.io",
+  "name": "Kairo Top Bar",
+  "description": "Zero-polling GNOME Shell top-bar bridge for Kairo: CPU, RAM, hardware temperatures, network speed, disk space, Keep Awake, mic mute, and Wayland clipboard sync.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/AbuShyedHemel/kairo",
+  "version": 1
+}

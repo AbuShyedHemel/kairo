@@ -1,0 +1,48 @@
+.kairo-card {
+    background-color: alpha(@window_fg_color, 0.045);
+    border: 1px solid alpha(@window_fg_color, 0.09);
+    border-radius: 14px;
+    padding: 14px;
+}
+
+.kairo-metric-big {
+    font-size: 24px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.kairo-mono {
+    font-variant-numeric: tabular-nums;
+}
+
+.kairo-badge {
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    background-color: alpha(#38bdf8, 0.16);
+    color: #38bdf8;
+}
+
+.kairo-badge-ok {
+    background-color: alpha(#34d399, 0.16);
+    color: #10b981;
+}
+
+.kairo-badge-warn {
+    background-color: alpha(#f87171, 0.16);
+    color: #ef4444;
+}
+
+.kairo-swatch {
+    border-radius: 10px;
+    border: 1px solid alpha(@window_fg_color, 0.18);
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.kairo-scratchpad {
+    font-family: monospace;
+    font-size: 13px;
+    padding: 8px;
+}

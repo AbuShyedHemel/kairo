@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new modular feature or Linux/Windows backend improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Utility Gap
+      description: What existing panel extension or manual step would this replace?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Modular Feature
+      description: Describe how this should behave in the Features Hub and what system capabilities it needs.
+    validations:
+      required: true

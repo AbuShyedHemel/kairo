@@ -1,0 +1,9 @@
+[package]
+name = "kairo-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+kairo-core = { path = "../kairo-core" }

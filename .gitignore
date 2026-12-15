@@ -1,0 +1,21 @@
+# Build & Cargo
+/target/
+**/target/
+dist/
+*.deb
+*.tar.gz
+*.AppImage
+
+# IDE & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS & Local Runtime
+.DS_Store
+*.log
+*.sqlite
+*.db
+.env

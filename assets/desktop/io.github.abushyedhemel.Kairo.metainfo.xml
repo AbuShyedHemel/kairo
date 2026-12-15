@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.abushyedhemel.Kairo</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kairo</name>
+  <summary>Lightweight modular top-bar monitor and desktop utility suite for Linux</summary>
+  <description>
+    <p>
+      Kairo consolidates essential Linux top-bar indicators and productivity utilities into one lightweight,
+      local-first native application. Enable only the modules you want — disabled modules use zero background CPU.
+    </p>
+    <ul>
+      <li>Live CPU, RAM, real hardware temperatures, network speeds, disk usage, battery, processes, and open ports</li>
+      <li>Local SQLite clipboard history with pinning, search, plain-text copy, private mode, and tracking URL cleaner</li>
+      <li>PipeWire per-app volume mixer with 150% boost, output switcher, and global mic mute</li>
+      <li>Keep Awake (Caffeine), rootless internal and external DDC/CI display brightness, and quick system toggles</li>
+      <li>Text snippets, multi-tab Markdown scratchpad, color picker, screenshot launcher, and safe system cleaner</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.abushyedhemel.Kairo.desktop</launchable>
+  <url type="homepage">https://github.com/AbuShyedHemel/kairo</url>
+  <url type="bugtracker">https://github.com/AbuShyedHemel/kairo/issues</url>
+  <developer id="io.github.abushyedhemel">
+    <name>Abu Shyed Hemel</name>
+  </developer>
+  <provides>
+    <binary>kairo</binary>
+    <binary>kairo-daemon</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>Initial public release of Kairo with modular Features Hub, universal SNI tray, GNOME top-bar bridge extension, and native GTK4/Libadwaita UI.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

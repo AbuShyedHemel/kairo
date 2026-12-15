@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)" stroke="url(#border)" stroke-width="2.5"/>
+  <!-- Top-bar modular pills -->
+  <rect x="24" y="24" width="38" height="12" rx="6" fill="#38BDF8" fill-opacity="0.24" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="68" y="24" width="22" height="12" rx="6" fill="#94A3B8" fill-opacity="0.25"/>
+  <circle cx="99" cy="30" r="6" fill="#34D399"/>
+  <!-- Precision telemetry pulse -->
+  <path d="M 22 76 L 40 76 L 51 48 L 63 92 L 76 56 L 86 76 L 106 76"
+        fill="none" stroke="url(#pulse)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Subtle baseline -->
+  <rect x="24" y="100" width="80" height="4" rx="2" fill="#334155"/>
+  <rect x="24" y="100" width="52" height="4" rx="2" fill="url(#pulse)"/>
+</svg>
