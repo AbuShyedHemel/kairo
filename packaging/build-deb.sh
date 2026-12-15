@@ -53,7 +53,7 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_KB}
-Depends: libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.6), libc6, pipewire-bin, wireplumber
+Depends: libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), libc6, pipewire-bin, wireplumber
 Recommends: ddcutil, wl-clipboard, xclip
 Maintainer: Abu Shyed Hemel <abushyedhemel01@gmail.com>
 Homepage: https://github.com/AbuShyedHemel/kairo
