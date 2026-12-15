@@ -108,18 +108,35 @@ impl TopBarWidget {
             TopBarWidget::Clipboard => "Clipboard icon with recent copy quick menu",
         }
     }
+
+    pub const fn icon_name(&self) -> &'static str {
+        match self {
+            TopBarWidget::Cpu => "kairo-cpu-symbolic",
+            TopBarWidget::Memory => "kairo-ram-symbolic",
+            TopBarWidget::Temperature => "kairo-temp-symbolic",
+            TopBarWidget::NetworkDown => "kairo-down-symbolic",
+            TopBarWidget::NetworkUp => "kairo-up-symbolic",
+            TopBarWidget::Disk => "kairo-disk-symbolic",
+            TopBarWidget::Battery => "kairo-battery-symbolic",
+            TopBarWidget::KeepAwake => "kairo-awake-symbolic",
+            TopBarWidget::MicMute => "kairo-mic-symbolic",
+            TopBarWidget::Clipboard => "kairo-clipboard-symbolic",
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TempUnit {
+    #[default]
     Celsius,
     Fahrenheit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NetUnit {
+    #[default]
     BytesPerSec,
     BitsPerSec,
 }

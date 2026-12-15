@@ -166,21 +166,77 @@ class KairoPanelIndicator extends PanelMenu.Button {
         return entry;
     }
 
+    _makeIconMenuItem(text, iconSpec, isBundledSvg = true, reactive = true) {
+        const item = new PopupMenu.PopupMenuItem(text, { reactive });
+        const iconProps = {
+            style_class: 'popup-menu-icon',
+            icon_size: 16,
+        };
+        if (isBundledSvg) {
+            iconProps.gicon = Gio.icon_new_for_string(`${this._extPath}/icons/${iconSpec}.svg`);
+        } else {
+            iconProps.icon_name = iconSpec;
+        }
+        const icon = new St.Icon(iconProps);
+        item.insert_child_at_index(icon, 1);
+        item._kairoIcon = icon;
+        return item;
+    }
+
     _buildMenuSkeleton() {
-        this._headerItem = new PopupMenu.PopupMenuItem('Kairo — Waiting for daemon', { reactive: false });
+        this._headerItem = this._makeIconMenuItem(
+            'Kairo — Waiting for daemon',
+            'utilities-system-monitor-symbolic',
+            false,
+            false
+        );
         this._headerItem.label.add_style_class_name('kairo-menu-header');
         this.menu.addMenuItem(this._headerItem);
+
+        this._metricRows = new Map();
+        const liveMetrics = [
+            ['cpu', 'kairo-cpu-symbolic', 'CPU: …', 'system'],
+            ['memory', 'kairo-ram-symbolic', 'RAM: …', 'system'],
+            ['temperature', 'kairo-temp-symbolic', 'Temperature: …', 'system'],
+            ['network-down', 'kairo-down-symbolic', 'Download: …', 'system'],
+            ['network-up', 'kairo-up-symbolic', 'Upload: …', 'system'],
+            ['disk', 'kairo-disk-symbolic', 'Disk: …', 'system'],
+            ['battery', 'kairo-battery-symbolic', 'Battery: …', 'energy'],
+        ];
+        for (const [key, iconFile, placeholder, tab] of liveMetrics) {
+            const mi = this._makeIconMenuItem(placeholder, iconFile, true, true);
+            mi.connect('activate', () => this._openPanel(tab));
+            mi.visible = false;
+            this.menu.addMenuItem(mi);
+            this._metricRows.set(key, mi);
+        }
+
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        this._keepAwakeItem = new PopupMenu.PopupMenuItem('Keep Awake (30 min)');
+        this._keepAwakeItem = this._makeIconMenuItem(
+            'Keep Awake (30 min) — Off',
+            'kairo-awake-symbolic',
+            true,
+            true
+        );
         this._keepAwakeItem.connect('activate', () => this._callDaemon('ToggleKeepAwake', '(u)', [30]));
         this.menu.addMenuItem(this._keepAwakeItem);
 
-        this._micMuteItem = new PopupMenu.PopupMenuItem('Toggle Mic Mute');
+        this._micMuteItem = this._makeIconMenuItem(
+            'Mute Microphone — Active',
+            'kairo-mic-symbolic',
+            true,
+            true
+        );
         this._micMuteItem.connect('activate', () => this._callDaemon('ToggleMicMute', '()', []));
         this.menu.addMenuItem(this._micMuteItem);
 
-        this._privateClipItem = new PopupMenu.PopupMenuItem('Toggle Private Clipboard');
+        this._privateClipItem = this._makeIconMenuItem(
+            'Clipboard Mode — Active',
+            'kairo-clipboard-symbolic',
+            true,
+            true
+        );
         this._privateClipItem.connect('activate', () => {
             const cur = Boolean(this._snapshot?.clipboard_private);
             this._callDaemon('SetClipboardPrivate', '(b)', [!cur]);
@@ -188,7 +244,12 @@ class KairoPanelIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._privateClipItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this._clipHeader = new PopupMenu.PopupMenuItem('Recent Clipboard', { reactive: false });
+        this._clipHeader = this._makeIconMenuItem(
+            'Recent Clipboard',
+            'kairo-clipboard-symbolic',
+            true,
+            false
+        );
         this._clipHeader.label.add_style_class_name('kairo-menu-sub');
         this.menu.addMenuItem(this._clipHeader);
 
@@ -196,17 +257,20 @@ class KairoPanelIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._clipSection);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        for (const [title, tab] of [
-            ['System Monitor', 'system'],
-            ['Clipboard History', 'clipboard'],
-            ['Audio Mixer', 'mixer'],
-            ['Energy & Display', 'energy'],
-            ['Tools (Snippets / Scratchpad / Cleaner)', 'tools'],
-            ['Features Hub & Settings', 'settings'],
+        this._sectionItems = new Map();
+        for (const [key, title, iconSpec, isSvg, tab] of [
+            ['system', 'System Monitor', 'utilities-system-monitor-symbolic', false, 'system'],
+            ['clipboard', 'Clipboard History', 'kairo-clipboard-symbolic', true, 'clipboard'],
+            ['mixer', 'Audio Mixer', 'audio-volume-high-symbolic', false, 'mixer'],
+            ['energy', 'Energy & Brightness', 'display-brightness-symbolic', false, 'energy'],
+            ['tools', 'Snippets, Scratchpad & Cleaner', 'applications-utilities-symbolic', false, 'tools'],
+            ['topbar', 'Configure Top Bar Items…', 'preferences-desktop-display-symbolic', false, 'topbar'],
+            ['settings', 'Features Hub & Settings', 'emblem-system-symbolic', false, 'settings'],
         ]) {
-            const item = new PopupMenu.PopupMenuItem(title);
+            const item = this._makeIconMenuItem(title, iconSpec, isSvg, true);
             item.connect('activate', () => this._openPanel(tab));
             this.menu.addMenuItem(item);
+            this._sectionItems.set(key, item);
         }
     }
 
@@ -347,21 +411,90 @@ class KairoPanelIndicator extends PanelMenu.Button {
         if (this._headerItem) {
             this._headerItem.label.set_text(snap.top_bar_summary || 'Kairo Active');
         }
+        if (this._metricRows) {
+            const updateMetric = (key, visible, text) => {
+                const row = this._metricRows.get(key);
+                if (!row) return;
+                row.visible = Boolean(visible);
+                if (visible) row.label.set_text(text);
+            };
+            updateMetric(
+                'cpu',
+                Boolean(snap.cpu),
+                snap.cpu ? `CPU: ${snap.cpu.total_pct.toFixed(1)}% · ${snap.cpu.core_count} cores` : ''
+            );
+            updateMetric(
+                'memory',
+                Boolean(snap.memory),
+                snap.memory
+                    ? `RAM: ${Math.round(snap.memory.used_pct)}% · ${(snap.memory.used_bytes / 1073741824).toFixed(1)} / ${(snap.memory.total_bytes / 1073741824).toFixed(1)} GB`
+                    : ''
+            );
+            updateMetric(
+                'temperature',
+                snap.thermals?.primary_celsius != null,
+                snap.thermals ? `Temp (${snap.thermals.primary_label}): ${formatTemp(snap.thermals.primary_celsius, tempUnit)}` : ''
+            );
+            updateMetric(
+                'network-down',
+                Boolean(snap.network),
+                snap.network ? `Download: ${formatRate(snap.network.rx_bytes_per_sec, netUnit)}` : ''
+            );
+            updateMetric(
+                'network-up',
+                Boolean(snap.network),
+                snap.network ? `Upload: ${formatRate(snap.network.tx_bytes_per_sec, netUnit)}` : ''
+            );
+            updateMetric(
+                'disk',
+                snap.disks?.primary_used_pct != null,
+                snap.disks ? `Disk (${snap.disks.primary_mount}): ${Math.round(snap.disks.primary_used_pct)}%` : ''
+            );
+            const bat = snap.power?.batteries?.[0];
+            updateMetric(
+                'battery',
+                Boolean(bat),
+                bat ? `Battery: ${Math.round(bat.capacity_pct)}% (${bat.status})` : ''
+            );
+        }
+        if (this._sectionItems) {
+            const clipRow = this._sectionItems.get('clipboard');
+            if (clipRow) {
+                clipRow.label.set_text(`Clipboard History — ${snap.clipboard_count ?? 0} items`);
+            }
+            const mixerRow = this._sectionItems.get('mixer');
+            if (mixerRow) {
+                const vol = snap.audio_muted ? 'Muted' : (snap.audio_volume_pct != null ? `Vol ${snap.audio_volume_pct}%` : 'Mixer');
+                const mic = snap.mic_muted ? 'Mic Muted' : 'Mic On';
+                mixerRow.label.set_text(`Audio Mixer — ${vol} · ${mic}`);
+            }
+            const energyRow = this._sectionItems.get('energy');
+            if (energyRow) {
+                const b = snap.brightness_pct != null ? `Brightness ${snap.brightness_pct}%` : '';
+                energyRow.label.set_text(b ? `Energy & Brightness — ${b}` : 'Energy & Brightness');
+            }
+        }
         if (this._keepAwakeItem) {
             this._keepAwakeItem.label.set_text(
                 snap.keep_awake?.active
-                    ? `Stop Keep Awake (${snap.keep_awake.mode_label})`
-                    : 'Keep Awake (30 min)'
+                    ? `Keep Awake — Active (${snap.keep_awake.mode_label})`
+                    : 'Keep Awake (30 min) — Off'
             );
         }
         if (this._micMuteItem) {
+            const muted = Boolean(snap.mic_muted);
             this._micMuteItem.label.set_text(
-                snap.mic_muted ? 'Unmute Microphone' : 'Mute Microphone'
+                muted ? 'Mute Microphone — Muted' : 'Mute Microphone — Active'
             );
+            if (this._micMuteItem._kairoIcon) {
+                this._micMuteItem._kairoIcon.gicon = Gio.icon_new_for_string(
+                    `${this._extPath}/icons/${muted ? 'kairo-mic-muted-symbolic' : 'kairo-mic-symbolic'}.svg`
+                );
+            }
         }
         if (this._privateClipItem) {
             this._privateClipItem.label.set_text(
-                snap.clipboard_private ? 'Resume Clipboard Capture' : 'Pause Clipboard (Private Mode)'
+                snap.clipboard_private ? 'Clipboard Mode — Private (Click to Resume)' : 'Clipboard Mode — Active (Click to Pause)'
             );
         }
     }

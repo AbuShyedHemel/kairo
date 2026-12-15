@@ -181,6 +181,10 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
             &provider,
             gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        let icon_theme = gtk4::IconTheme::for_display(&display);
+        let data_dir = glib::user_data_dir();
+        icon_theme.add_search_path(data_dir.join("kairo/icon-theme/hicolor"));
+        icon_theme.add_search_path(data_dir.join("icons"));
     }
 
     let client = match KairoClient::connect_or_spawn() {
@@ -278,6 +282,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
         system_tab.update(&snap, &cfg);
         energy_tab.update_keep_awake(&snap.keep_awake);
         clipboard_tab.set_private_ui(snap.clipboard_private);
+        topbar_tab.update_live(&snap, &cfg);
     }
 
     // Periodic UI refresh ONLY while the control window is open
@@ -285,6 +290,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
     let sys_t = system_tab.clone();
     let ene_t = energy_tab.clone();
     let clip_t = clipboard_tab.clone();
+    let topbar_t = topbar_tab.clone();
     let stack_t = stack.clone();
     let win_weak = window.downgrade();
 
@@ -300,6 +306,8 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<adw::V
                 ene_t.update_keep_awake(&snap.keep_awake);
             } else if visible.as_deref() == Some("clipboard") {
                 clip_t.set_private_ui(snap.clipboard_private);
+            } else if visible.as_deref() == Some("topbar") {
+                topbar_t.update_live(&snap, &cfg);
             }
         }
         glib::ControlFlow::Continue
