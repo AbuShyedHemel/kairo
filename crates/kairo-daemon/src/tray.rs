@@ -5,9 +5,13 @@ use crate::state::DaemonState;
 use crate::tray_icons::{MenuIcon, menu_icon_png};
 use kairo_core::clipboard::ClipboardEntry;
 use kairo_core::config::{KairoConfig, NetUnit, TempUnit, TopBarMode, TopBarWidget};
-use kairo_core::metrics::{TelemetrySnapshot, format_bytes, format_rate, format_temp};
+use kairo_core::metrics::{
+    TelemetrySnapshot, format_bytes, format_pct_fixed, format_rate, format_rate_compact,
+    format_temp, format_temp_fixed,
+};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use ksni::{Handle, Icon, Status, ToolTip, Tray, TrayMethods};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -30,7 +34,7 @@ const SVG_CLIP: &str = include_str!("../../../assets/icons/status/kairo-clipboar
 const SVG_HUB: &str =
     include_str!("../../../assets/icons/io.github.abushyedhemel.Kairo-symbolic.svg");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TraySlot {
     Cpu,
     Memory,
@@ -141,19 +145,24 @@ impl TraySlot {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct TrayRenderState {
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TrayBarKey {
     pub active: bool,
     pub order_idx: u32,
     pub label: String,
     pub guide: String,
     pub icon_name: String,
-    pub tooltip: String,
     pub keep_awake_active: bool,
     pub mic_muted: bool,
     pub clipboard_private: bool,
     pub temp_unit: TempUnit,
     pub net_unit: NetUnit,
+}
+
+#[derive(Clone, Default)]
+pub struct TrayRenderState {
+    pub bar: TrayBarKey,
+    pub tooltip: String,
     pub snap: TelemetrySnapshot,
     pub recent_clips: Vec<ClipboardEntry>,
 }
@@ -163,6 +172,7 @@ pub struct KairoItemTray {
     pub slot: TraySlot,
     pub state: Arc<Mutex<DaemonState>>,
     pub icon_theme_dir: String,
+    pub gnome_extension_active: bool,
     pub render: TrayRenderState,
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
     pub tray_notify: Arc<Notify>,
@@ -178,7 +188,7 @@ impl Tray for KairoItemTray {
     }
 
     fn status(&self) -> Status {
-        if self.render.active {
+        if self.render.bar.active {
             Status::Active
         } else {
             Status::Passive
@@ -190,7 +200,7 @@ impl Tray for KairoItemTray {
     }
 
     fn icon_name(&self) -> String {
-        self.render.icon_name.clone()
+        self.render.bar.icon_name.clone()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -198,24 +208,28 @@ impl Tray for KairoItemTray {
     }
 
     fn x_ayatana_label(&self) -> String {
-        self.render.label.clone()
+        self.render.bar.label.clone()
     }
 
     fn x_ayatana_label_guide(&self) -> String {
-        self.render.guide.clone()
+        self.render.bar.guide.clone()
     }
 
     fn x_ayatana_ordering_index(&self) -> u32 {
-        self.render.order_idx
+        self.render.bar.order_idx
     }
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
             title: self.slot.title().to_string(),
             description: self.render.tooltip.clone(),
-            icon_name: self.render.icon_name.clone(),
+            icon_name: self.render.bar.icon_name.clone(),
             icon_pixmap: Vec::new(),
         }
+    }
+
+    fn menu_about_to_show(&mut self) {
+        self.refresh_menu_from_state();
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -223,8 +237,8 @@ impl Tray for KairoItemTray {
             TraySlot::KeepAwake => {
                 let mut g = self.state.lock().unwrap();
                 let st = g.toggle_keep_awake(30);
-                self.render.keep_awake_active = st.active;
-                self.render.label = if st.active {
+                self.render.bar.keep_awake_active = st.active;
+                self.render.bar.label = if st.active {
                     st.mode_label
                 } else {
                     String::new()
@@ -236,8 +250,13 @@ impl Tray for KairoItemTray {
                 if let Ok(m) = g.audio.toggle_mic_mute() {
                     g.cached_mic_muted = Some(m);
                     g.snapshot.mic_muted = Some(m);
-                    self.render.mic_muted = m;
-                    self.render.label = if m {
+                    self.render.bar.mic_muted = m;
+                    self.render.bar.icon_name = if m {
+                        "kairo-mic-muted-symbolic".to_string()
+                    } else {
+                        "kairo-mic-symbolic".to_string()
+                    };
+                    self.render.bar.label = if m {
                         "Muted".to_string()
                     } else {
                         String::new()
@@ -263,7 +282,7 @@ impl Tray for KairoItemTray {
         items.push(MenuItem::Separator);
 
         if self.slot != TraySlot::Clipboard {
-            let clip_status = if self.render.clipboard_private {
+            let clip_status = if self.render.bar.clipboard_private {
                 format!("{} items · Private", self.render.snap.clipboard_count)
             } else {
                 format!("{} items", self.render.snap.clipboard_count)
@@ -276,7 +295,7 @@ impl Tray for KairoItemTray {
         }
 
         items.push(open_tab_item(
-            format_audio_summary(&self.render.snap, self.render.mic_muted),
+            format_audio_summary(&self.render.snap, self.render.bar.mic_muted),
             MenuIcon::Audio,
             "mixer",
         ));
@@ -294,19 +313,21 @@ impl Tray for KairoItemTray {
 
         let st_ka = self.state.clone();
         let notify_ka = self.tray_notify.clone();
-        let ka_state = if self.render.keep_awake_active {
+        let ka_state = if self.render.bar.keep_awake_active {
             format!("Active ({})", self.render.snap.keep_awake.mode_label)
         } else {
             "Off".to_string()
         };
         items.push(MenuItem::Checkmark(CheckmarkItem {
             label: format!("Keep Awake (30 min) — {ka_state}"),
-            checked: self.render.keep_awake_active,
-            icon_data: menu_icon_png(MenuIcon::KeepAwake(self.render.keep_awake_active)),
+            checked: self.render.bar.keep_awake_active,
+            icon_data: menu_icon_png(MenuIcon::KeepAwake(self.render.bar.keep_awake_active)),
             activate: Box::new(move |this: &mut Self| {
-                let mut g = st_ka.lock().unwrap();
-                let st = g.toggle_keep_awake(30);
-                this.render.keep_awake_active = st.active;
+                {
+                    let mut g = st_ka.lock().unwrap();
+                    let _ = g.toggle_keep_awake(30);
+                }
+                this.refresh_menu_from_state();
                 notify_ka.notify_one();
             }),
             ..Default::default()
@@ -314,24 +335,26 @@ impl Tray for KairoItemTray {
 
         let st_mic = self.state.clone();
         let notify_mic = self.tray_notify.clone();
-        let mic_state = if self.render.mic_muted {
+        let mic_state = if self.render.bar.mic_muted {
             "Muted"
         } else {
             "Active"
         };
         items.push(MenuItem::Checkmark(CheckmarkItem {
             label: format!("Mute Microphone — {mic_state}"),
-            checked: self.render.mic_muted,
-            icon_data: menu_icon_png(MenuIcon::Mic(self.render.mic_muted)),
+            checked: self.render.bar.mic_muted,
+            icon_data: menu_icon_png(MenuIcon::Mic(self.render.bar.mic_muted)),
             activate: Box::new(move |this: &mut Self| {
-                use kairo_platform::AudioBackend;
-                let mut g = st_mic.lock().unwrap();
-                if let Ok(m) = g.audio.toggle_mic_mute() {
-                    g.cached_mic_muted = Some(m);
-                    g.snapshot.mic_muted = Some(m);
-                    this.render.mic_muted = m;
-                    notify_mic.notify_one();
+                {
+                    use kairo_platform::AudioBackend;
+                    let mut g = st_mic.lock().unwrap();
+                    if let Ok(m) = g.audio.toggle_mic_mute() {
+                        g.cached_mic_muted = Some(m);
+                        g.snapshot.mic_muted = Some(m);
+                    }
                 }
+                this.refresh_menu_from_state();
+                notify_mic.notify_one();
             }),
             ..Default::default()
         }));
@@ -341,10 +364,11 @@ impl Tray for KairoItemTray {
         if let Some(widget) = self.slot.to_widget() {
             let st_hide = self.state.clone();
             let notify_hide = self.tray_notify.clone();
-            let hide_name = if self.render.label.is_empty() {
+            let trimmed_val = self.render.bar.label.trim().replace('\u{2007}', "");
+            let hide_name = if trimmed_val.is_empty() {
                 widget.label().to_string()
             } else {
-                format!("{} ({})", widget.label(), self.render.label)
+                format!("{} ({trimmed_val})", widget.label())
             };
             items.push(MenuItem::Standard(StandardItem {
                 label: format!("Hide {hide_name} from Top Bar"),
@@ -353,7 +377,7 @@ impl Tray for KairoItemTray {
                     let mut g = st_hide.lock().unwrap();
                     g.config.top_bar.widgets.retain(|w| *w != widget);
                     let _ = g.config.save_atomic(&g.config_path);
-                    this.render.active = false;
+                    this.render.bar.active = false;
                     notify_hide.notify_one();
                 }),
                 ..Default::default()
@@ -386,6 +410,25 @@ impl Tray for KairoItemTray {
 }
 
 impl KairoItemTray {
+    fn refresh_menu_from_state(&mut self) {
+        let g = self.state.lock().unwrap();
+        let clips = if self.slot == TraySlot::Clipboard {
+            g.clipboard.query("", false, 6).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let gnome_ext = self.gnome_extension_active || g.extension_clipboard_active;
+        let any_active = compute_any_widget_active(&g.config, &g.snapshot, gnome_ext);
+        self.render = compute_slot_render(
+            self.slot,
+            &g.config,
+            &g.snapshot,
+            &clips,
+            gnome_ext,
+            any_active,
+        );
+    }
+
     fn build_primary_detail_items(&self) -> Vec<MenuItem<Self>> {
         let mut out = Vec::new();
         let snap = &self.render.snap;
@@ -452,7 +495,7 @@ impl KairoItemTray {
                             format!(
                                 "{}: {}",
                                 th.primary_label,
-                                format_temp(c, self.render.temp_unit)
+                                format_temp(c, self.render.bar.temp_unit)
                             ),
                             MenuIcon::Temperature,
                             tab,
@@ -468,7 +511,7 @@ impl KairoItemTray {
                             format!(
                                 "{}: {}",
                                 sensor.label,
-                                format_temp(sensor.celsius, self.render.temp_unit)
+                                format_temp(sensor.celsius, self.render.bar.temp_unit)
                             ),
                             MenuIcon::Temperature,
                             tab,
@@ -488,7 +531,7 @@ impl KairoItemTray {
                     out.push(open_tab_item(
                         format!(
                             "Download: {} · Session {}",
-                            format_rate(n.rx_bytes_per_sec, self.render.net_unit),
+                            format_rate(n.rx_bytes_per_sec, self.render.bar.net_unit),
                             format_bytes(n.session_rx_bytes)
                         ),
                         MenuIcon::NetworkDown,
@@ -497,7 +540,7 @@ impl KairoItemTray {
                     out.push(open_tab_item(
                         format!(
                             "Upload: {} · Session {}",
-                            format_rate(n.tx_bytes_per_sec, self.render.net_unit),
+                            format_rate(n.tx_bytes_per_sec, self.render.bar.net_unit),
                             format_bytes(n.session_tx_bytes)
                         ),
                         MenuIcon::NetworkUp,
@@ -573,31 +616,31 @@ impl KairoItemTray {
                 }
             }
             TraySlot::KeepAwake => {
-                let status = if self.render.keep_awake_active {
+                let status = if self.render.bar.keep_awake_active {
                     format!("Keep Awake: Active ({})", snap.keep_awake.mode_label)
                 } else {
                     "Keep Awake: Off".to_string()
                 };
                 out.push(open_tab_item(
                     status,
-                    MenuIcon::KeepAwake(self.render.keep_awake_active),
+                    MenuIcon::KeepAwake(self.render.bar.keep_awake_active),
                     tab,
                 ));
             }
             TraySlot::MicMute => {
-                let status = if self.render.mic_muted {
+                let status = if self.render.bar.mic_muted {
                     "Microphone: Muted"
                 } else {
                     "Microphone: Active"
                 };
                 out.push(open_tab_item(
                     status.to_string(),
-                    MenuIcon::Mic(self.render.mic_muted),
+                    MenuIcon::Mic(self.render.bar.mic_muted),
                     tab,
                 ));
             }
             TraySlot::Clipboard => {
-                let priv_tag = if self.render.clipboard_private {
+                let priv_tag = if self.render.bar.clipboard_private {
                     " · Private Mode"
                 } else {
                     ""
@@ -637,15 +680,17 @@ impl KairoItemTray {
                 let notify_priv = self.tray_notify.clone();
                 out.push(MenuItem::Checkmark(CheckmarkItem {
                     label: "Private Clipboard Mode".to_string(),
-                    checked: self.render.clipboard_private,
+                    checked: self.render.bar.clipboard_private,
                     icon_data: menu_icon_png(MenuIcon::Settings),
                     activate: Box::new(move |this: &mut Self| {
-                        let mut g = st_priv.lock().unwrap();
-                        let next = !g.config.clipboard.private_mode;
-                        g.config.clipboard.private_mode = next;
-                        g.snapshot.clipboard_private = next;
-                        let _ = g.config.save_atomic(&g.config_path);
-                        this.render.clipboard_private = next;
+                        {
+                            let mut g = st_priv.lock().unwrap();
+                            let next = !g.config.clipboard.private_mode;
+                            g.config.clipboard.private_mode = next;
+                            g.snapshot.clipboard_private = next;
+                            let _ = g.config.save_atomic(&g.config_path);
+                        }
+                        this.refresh_menu_from_state();
                         notify_priv.notify_one();
                     }),
                     ..Default::default()
@@ -669,7 +714,7 @@ impl KairoItemTray {
             out.push(open_tab_item(
                 self.render.tooltip.clone(),
                 self.slot
-                    .menu_icon(self.render.keep_awake_active, self.render.mic_muted),
+                    .menu_icon(self.render.bar.keep_awake_active, self.render.bar.mic_muted),
                 tab,
             ));
         }
@@ -712,7 +757,7 @@ impl KairoItemTray {
                 format!(
                     "Temp ({}): {}",
                     th.primary_label,
-                    format_temp(c, self.render.temp_unit)
+                    format_temp(c, self.render.bar.temp_unit)
                 ),
                 MenuIcon::Temperature,
                 "system",
@@ -724,7 +769,7 @@ impl KairoItemTray {
             out.push(open_tab_item(
                 format!(
                     "Download: {}",
-                    format_rate(n.rx_bytes_per_sec, self.render.net_unit)
+                    format_rate(n.rx_bytes_per_sec, self.render.bar.net_unit)
                 ),
                 MenuIcon::NetworkDown,
                 "system",
@@ -732,7 +777,7 @@ impl KairoItemTray {
             out.push(open_tab_item(
                 format!(
                     "Upload: {}",
-                    format_rate(n.tx_bytes_per_sec, self.render.net_unit)
+                    format_rate(n.tx_bytes_per_sec, self.render.bar.net_unit)
                 ),
                 MenuIcon::NetworkUp,
                 "system",
@@ -804,6 +849,7 @@ fn format_energy_summary(snap: &TelemetrySnapshot) -> String {
 
 pub struct TrayCluster {
     handles: Vec<(TraySlot, Handle<KairoItemTray>)>,
+    last_bars: HashMap<TraySlot, TrayBarKey>,
     spawned_widgets: Vec<TopBarWidget>,
     gnome_extension_active: bool,
     icon_theme_dir: String,
@@ -826,6 +872,7 @@ impl TrayCluster {
 
         let mut cluster = Self {
             handles: Vec::new(),
+            last_bars: HashMap::new(),
             spawned_widgets: Vec::new(),
             gnome_extension_active,
             icon_theme_dir,
@@ -848,6 +895,7 @@ impl TrayCluster {
         let order = reversed_spawn_order(cfg);
         let any_active = compute_any_widget_active(cfg, snap, self.gnome_extension_active);
         self.spawned_widgets = cfg.top_bar.widgets.clone();
+        self.last_bars.clear();
 
         for slot in order {
             let render = compute_slot_render(
@@ -858,15 +906,18 @@ impl TrayCluster {
                 self.gnome_extension_active,
                 any_active,
             );
+            let bar = render.bar.clone();
             let tray = KairoItemTray {
                 slot,
                 state: state.clone(),
                 icon_theme_dir: self.icon_theme_dir.clone(),
+                gnome_extension_active: self.gnome_extension_active,
                 render,
                 shutdown_tx: shutdown_tx.clone(),
                 tray_notify: self.tray_notify.clone(),
             };
             if let Ok(handle) = tray.assume_sni_available(true).spawn().await {
+                self.last_bars.insert(slot, bar);
                 self.handles.push((slot, handle));
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -893,17 +944,18 @@ impl TrayCluster {
 
         let any_active = compute_any_widget_active(cfg, snap, self.gnome_extension_active);
         for (slot, handle) in &self.handles {
-            let next_render = compute_slot_render(
-                *slot,
-                cfg,
-                snap,
-                clips,
-                self.gnome_extension_active,
-                any_active,
-            );
+            let (next_bar, next_tooltip) =
+                compute_slot_bar(*slot, cfg, snap, self.gnome_extension_active, any_active);
+            // Skip D-Bus updates for slots whose top-bar state hasn't changed;
+            // menu rows refresh on-demand in `menu_about_to_show()` when opened.
+            if self.last_bars.get(slot) == Some(&next_bar) {
+                continue;
+            }
+            self.last_bars.insert(*slot, next_bar.clone());
             let _ = handle
                 .update(move |t| {
-                    t.render = next_render;
+                    t.render.bar = next_bar;
+                    t.render.tooltip = next_tooltip;
                 })
                 .await;
         }
@@ -977,14 +1029,13 @@ fn compute_any_widget_active(
     })
 }
 
-pub fn compute_slot_render(
+fn compute_slot_bar(
     slot: TraySlot,
     cfg: &KairoConfig,
     snap: &TelemetrySnapshot,
-    clips: &[ClipboardEntry],
     gnome_extension_active: bool,
     any_widget_active: bool,
-) -> TrayRenderState {
+) -> (TrayBarKey, String) {
     let suppress_tray_widgets = match cfg.top_bar.mode {
         TopBarMode::GnomeExtension => true,
         TopBarMode::TrayOnly => false,
@@ -1016,7 +1067,7 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-cpu-symbolic".to_string();
-                    label = format!("{:.0}%", c.total_pct);
+                    label = format_pct_fixed(c.total_pct);
                     guide = "100%".to_string();
                     tooltip = format!(
                         "CPU {:.1}% · Load {:.2} {:.2}",
@@ -1030,7 +1081,7 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-ram-symbolic".to_string();
-                    label = format!("{:.0}%", m.used_pct);
+                    label = format_pct_fixed(m.used_pct);
                     guide = "100%".to_string();
                     tooltip = format!(
                         "Memory {:.0}% ({} / {})",
@@ -1047,7 +1098,7 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-temp-symbolic".to_string();
-                    label = format_temp(c, cfg.monitor.temp_unit);
+                    label = format_temp_fixed(c, cfg.monitor.temp_unit);
                     guide = "100°C".to_string();
                     tooltip = format!(
                         "{}: {}",
@@ -1062,11 +1113,11 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-down-symbolic".to_string();
-                    label = format_rate(n.rx_bytes_per_sec, cfg.monitor.network_unit);
-                    guide = "999.9 MB/s".to_string();
+                    label = format_rate_compact(n.rx_bytes_per_sec, cfg.monitor.network_unit);
+                    guide = "999.9 M/s".to_string();
                     tooltip = format!(
                         "Download {} ({})",
-                        label,
+                        format_rate(n.rx_bytes_per_sec, cfg.monitor.network_unit),
                         n.active_interface.as_deref().unwrap_or("idle")
                     );
                 }
@@ -1077,11 +1128,11 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-up-symbolic".to_string();
-                    label = format_rate(n.tx_bytes_per_sec, cfg.monitor.network_unit);
-                    guide = "999.9 MB/s".to_string();
+                    label = format_rate_compact(n.tx_bytes_per_sec, cfg.monitor.network_unit);
+                    guide = "999.9 M/s".to_string();
                     tooltip = format!(
                         "Upload {} ({})",
-                        label,
+                        format_rate(n.tx_bytes_per_sec, cfg.monitor.network_unit),
                         n.local_ipv4.as_deref().unwrap_or("no IP")
                     );
                 }
@@ -1093,7 +1144,7 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-disk-symbolic".to_string();
-                    label = format!("{pct:.0}%");
+                    label = format_pct_fixed(pct);
                     guide = "100%".to_string();
                     tooltip = format!("Disk {}: {pct:.0}% used", d.primary_mount);
                 }
@@ -1105,7 +1156,7 @@ pub fn compute_slot_render(
                 {
                     active = true;
                     icon_name = "kairo-battery-symbolic".to_string();
-                    label = format!("{:.0}%", b.capacity_pct);
+                    label = format_pct_fixed(b.capacity_pct);
                     guide = "100%".to_string();
                     tooltip = format!("Battery {:.0}% ({})", b.capacity_pct, b.status);
                 }
@@ -1181,18 +1232,36 @@ pub fn compute_slot_render(
         tooltip = snap.top_bar_summary.clone();
     }
 
-    TrayRenderState {
-        active,
-        order_idx,
-        label,
-        guide,
-        icon_name,
+    (
+        TrayBarKey {
+            active,
+            order_idx,
+            label,
+            guide,
+            icon_name,
+            keep_awake_active: ka_active,
+            mic_muted,
+            clipboard_private: clip_priv,
+            temp_unit: cfg.monitor.temp_unit,
+            net_unit: cfg.monitor.network_unit,
+        },
         tooltip,
-        keep_awake_active: ka_active,
-        mic_muted,
-        clipboard_private: clip_priv,
-        temp_unit: cfg.monitor.temp_unit,
-        net_unit: cfg.monitor.network_unit,
+    )
+}
+
+pub fn compute_slot_render(
+    slot: TraySlot,
+    cfg: &KairoConfig,
+    snap: &TelemetrySnapshot,
+    clips: &[ClipboardEntry],
+    gnome_extension_active: bool,
+    any_widget_active: bool,
+) -> TrayRenderState {
+    let (bar, tooltip) =
+        compute_slot_bar(slot, cfg, snap, gnome_extension_active, any_widget_active);
+    TrayRenderState {
+        bar,
+        tooltip,
         snap: snap.clone(),
         recent_clips: if slot == TraySlot::Clipboard {
             clips.to_vec()

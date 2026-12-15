@@ -144,6 +144,7 @@ impl KairoDbusService {
     ) -> bool {
         let (changed, count) = {
             let mut guard = self.state.lock().unwrap();
+            guard.extension_clipboard_active = true;
             let ok = guard.push_clipboard_text(text, source_app).unwrap_or(false);
             (ok, guard.snapshot.clipboard_count as u32)
         };

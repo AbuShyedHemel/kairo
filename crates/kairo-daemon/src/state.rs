@@ -47,6 +47,7 @@ pub struct DaemonState {
     pub cached_brightness_pct: Option<u32>,
     pub last_mic_probe: Instant,
     pub last_display_probe: Instant,
+    pub extension_clipboard_active: bool,
 }
 
 impl DaemonState {
@@ -83,6 +84,7 @@ impl DaemonState {
             cached_brightness_pct: None,
             last_mic_probe: Instant::now() - Duration::from_secs(60),
             last_display_probe: Instant::now() - Duration::from_secs(60),
+            extension_clipboard_active: false,
         };
         st.snapshot.clipboard_count = clipboard_count;
         st.snapshot.clipboard_private = st.config.clipboard.private_mode;
