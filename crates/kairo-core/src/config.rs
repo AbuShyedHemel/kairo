@@ -31,6 +31,54 @@ pub enum TopBarWidget {
 }
 
 impl TopBarWidget {
+    pub const fn all() -> &'static [TopBarWidget] {
+        &[
+            TopBarWidget::Cpu,
+            TopBarWidget::Memory,
+            TopBarWidget::Temperature,
+            TopBarWidget::NetworkDown,
+            TopBarWidget::NetworkUp,
+            TopBarWidget::Disk,
+            TopBarWidget::Battery,
+            TopBarWidget::KeepAwake,
+            TopBarWidget::MicMute,
+            TopBarWidget::Clipboard,
+        ]
+    }
+
+    pub const fn id(&self) -> &'static str {
+        match self {
+            TopBarWidget::Cpu => "cpu",
+            TopBarWidget::Memory => "memory",
+            TopBarWidget::Temperature => "temperature",
+            TopBarWidget::NetworkDown => "network-down",
+            TopBarWidget::NetworkUp => "network-up",
+            TopBarWidget::Disk => "disk",
+            TopBarWidget::Battery => "battery",
+            TopBarWidget::KeepAwake => "keep-awake",
+            TopBarWidget::MicMute => "mic-mute",
+            TopBarWidget::Clipboard => "clipboard",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::all().iter().copied().find(|w| w.id() == id)
+    }
+
+    pub const fn required_feature(&self) -> KairoFeature {
+        match self {
+            TopBarWidget::Cpu => KairoFeature::MonitorCpu,
+            TopBarWidget::Memory => KairoFeature::MonitorMemory,
+            TopBarWidget::Temperature => KairoFeature::MonitorTemperature,
+            TopBarWidget::NetworkDown | TopBarWidget::NetworkUp => KairoFeature::MonitorNetwork,
+            TopBarWidget::Disk => KairoFeature::MonitorDisk,
+            TopBarWidget::Battery => KairoFeature::MonitorPower,
+            TopBarWidget::KeepAwake => KairoFeature::KeepAwake,
+            TopBarWidget::MicMute => KairoFeature::MicMute,
+            TopBarWidget::Clipboard => KairoFeature::ClipboardHistory,
+        }
+    }
+
     pub const fn label(&self) -> &'static str {
         match self {
             TopBarWidget::Cpu => "CPU %",
@@ -43,6 +91,21 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => "Keep Awake Indicator",
             TopBarWidget::MicMute => "Mic Mute Indicator",
             TopBarWidget::Clipboard => "Clipboard Icon",
+        }
+    }
+
+    pub const fn description(&self) -> &'static str {
+        match self {
+            TopBarWidget::Cpu => "Processor icon and live aggregate CPU utilization %",
+            TopBarWidget::Memory => "Memory chip icon and live available-aware RAM %",
+            TopBarWidget::Temperature => "Thermometer icon and primary hardware temperature",
+            TopBarWidget::NetworkDown => "Cloud-down icon and live network download rate",
+            TopBarWidget::NetworkUp => "Cloud-up icon and live network upload rate",
+            TopBarWidget::Disk => "Drive icon and primary mount capacity %",
+            TopBarWidget::Battery => "Battery icon and current charge level %",
+            TopBarWidget::KeepAwake => "Coffee cup icon showing active Keep Awake timer",
+            TopBarWidget::MicMute => "Microphone icon showing live mute state",
+            TopBarWidget::Clipboard => "Clipboard icon with recent copy quick menu",
         }
     }
 }
@@ -305,6 +368,9 @@ mod tests {
         assert!(!loaded.is_enabled(KairoFeature::SystemCleaner));
         assert_eq!(loaded.monitor.temp_unit, TempUnit::Fahrenheit);
         assert_eq!(loaded.top_bar.refresh_interval_ms, 1000);
+        for w in TopBarWidget::all() {
+            assert_eq!(TopBarWidget::from_id(w.id()), Some(*w));
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

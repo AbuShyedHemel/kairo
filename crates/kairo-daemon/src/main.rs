@@ -75,7 +75,13 @@ async fn main() -> Result<()> {
     }
 
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-    let tray_cluster = TrayCluster::spawn_all(state.clone(), shutdown_tx.clone(), gnome_ext).await;
+    let mut tray_cluster = TrayCluster::spawn_all(
+        state.clone(),
+        shutdown_tx.clone(),
+        tray_notify.clone(),
+        gnome_ext,
+    )
+    .await;
 
     let watcher_state = state.clone();
     let watcher_conn = conn.clone();
@@ -133,7 +139,9 @@ async fn main() -> Result<()> {
             let _ = KairoDbusService::snapshot_updated(iface.signal_emitter(), &snap_json).await;
         }
 
-        tray_cluster.update_all(&cfg, &snap, &clips).await;
+        tray_cluster
+            .sync(state.clone(), shutdown_tx.clone(), &cfg, &snap, &clips)
+            .await;
     }
 
     {
