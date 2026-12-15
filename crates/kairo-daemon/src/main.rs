@@ -4,6 +4,7 @@ mod clipboard_watcher;
 mod dbus_api;
 mod state;
 mod tray;
+mod tray_icons;
 
 use anyhow::Result;
 use clap::Parser;

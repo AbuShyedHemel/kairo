@@ -2,9 +2,10 @@
 
 use crate::dbus_api::spawn_ui_process;
 use crate::state::DaemonState;
+use crate::tray_icons::{MenuIcon, menu_icon_png};
 use kairo_core::clipboard::ClipboardEntry;
-use kairo_core::config::{KairoConfig, TopBarMode, TopBarWidget};
-use kairo_core::metrics::{TelemetrySnapshot, format_rate, format_temp};
+use kairo_core::config::{KairoConfig, NetUnit, TempUnit, TopBarMode, TopBarWidget};
+use kairo_core::metrics::{TelemetrySnapshot, format_bytes, format_rate, format_temp};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use ksni::{Handle, Icon, Status, ToolTip, Tray, TrayMethods};
 use std::fs;
@@ -107,6 +108,22 @@ impl TraySlot {
         }
     }
 
+    pub const fn menu_icon(&self, ka_active: bool, mic_muted: bool) -> MenuIcon {
+        match self {
+            TraySlot::Cpu => MenuIcon::Cpu,
+            TraySlot::Memory => MenuIcon::Memory,
+            TraySlot::Temperature => MenuIcon::Temperature,
+            TraySlot::NetworkDown => MenuIcon::NetworkDown,
+            TraySlot::NetworkUp => MenuIcon::NetworkUp,
+            TraySlot::Disk => MenuIcon::Disk,
+            TraySlot::Battery => MenuIcon::Battery,
+            TraySlot::KeepAwake => MenuIcon::KeepAwake(ka_active),
+            TraySlot::MicMute => MenuIcon::Mic(mic_muted),
+            TraySlot::Clipboard => MenuIcon::Clipboard,
+            TraySlot::HubFallback => MenuIcon::Hub,
+        }
+    }
+
     pub const fn title(&self) -> &'static str {
         match self {
             TraySlot::Cpu => "Kairo CPU",
@@ -135,6 +152,9 @@ pub struct TrayRenderState {
     pub keep_awake_active: bool,
     pub mic_muted: bool,
     pub clipboard_private: bool,
+    pub temp_unit: TempUnit,
+    pub net_unit: NetUnit,
+    pub snap: TelemetrySnapshot,
     pub recent_clips: Vec<ClipboardEntry>,
 }
 
@@ -232,107 +252,57 @@ impl Tray for KairoItemTray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut items = Vec::new();
-        items.push(MenuItem::Standard(StandardItem {
-            label: self.render.tooltip.clone(),
-            enabled: false,
-            ..Default::default()
-        }));
-        items.push(MenuItem::Separator);
+        items.extend(self.build_primary_detail_items());
 
-        if self.slot == TraySlot::Clipboard {
-            if self.render.recent_clips.is_empty() {
-                items.push(MenuItem::Standard(StandardItem {
-                    label: "Clipboard history empty".to_string(),
-                    enabled: false,
-                    ..Default::default()
-                }));
-            } else {
-                for clip in &self.render.recent_clips {
-                    let prefix = if clip.pinned { "★ " } else { "" };
-                    let short = truncate_chars(&clip.preview, 42);
-                    let id = clip.id;
-                    let st = self.state.clone();
-                    items.push(MenuItem::Standard(StandardItem {
-                        label: format!("{prefix}{short}"),
-                        activate: Box::new(move |_| {
-                            let mut g = st.lock().unwrap();
-                            let _ = g.select_clipboard_item(id, false);
-                        }),
-                        ..Default::default()
-                    }));
-                }
-            }
+        let secondary = self.build_other_metric_items();
+        if !secondary.is_empty() && self.slot != TraySlot::Clipboard {
             items.push(MenuItem::Separator);
-            let st_priv = self.state.clone();
-            let notify_priv = self.tray_notify.clone();
-            items.push(MenuItem::Checkmark(CheckmarkItem {
-                label: "Private Clipboard Mode".to_string(),
-                checked: self.render.clipboard_private,
-                activate: Box::new(move |this: &mut Self| {
-                    let mut g = st_priv.lock().unwrap();
-                    let next = !g.config.clipboard.private_mode;
-                    g.config.clipboard.private_mode = next;
-                    g.snapshot.clipboard_private = next;
-                    let _ = g.config.save_atomic(&g.config_path);
-                    this.render.clipboard_private = next;
-                    notify_priv.notify_one();
-                }),
-                ..Default::default()
-            }));
-            items.push(MenuItem::Standard(StandardItem {
-                label: "Open Clipboard History".to_string(),
-                activate: Box::new(|_| {
-                    let _ = spawn_ui_process("clipboard");
-                }),
-                ..Default::default()
-            }));
-            items.push(MenuItem::Separator);
-        } else {
-            let tab = self.slot.default_tab();
-            items.push(MenuItem::Standard(StandardItem {
-                label: format!("Open {}", self.slot.title().trim_start_matches("Kairo ")),
-                activate: Box::new(move |_| {
-                    let _ = spawn_ui_process(tab);
-                }),
-                ..Default::default()
-            }));
+            items.extend(secondary);
         }
 
-        items.push(MenuItem::Standard(StandardItem {
-            label: "System Monitor".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("system");
-            }),
-            ..Default::default()
-        }));
-        items.push(MenuItem::Standard(StandardItem {
-            label: "Audio Mixer".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("mixer");
-            }),
-            ..Default::default()
-        }));
-        items.push(MenuItem::Standard(StandardItem {
-            label: "Energy & Brightness".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("energy");
-            }),
-            ..Default::default()
-        }));
-        items.push(MenuItem::Standard(StandardItem {
-            label: "Snippets, Scratchpad & Cleaner".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("tools");
-            }),
-            ..Default::default()
-        }));
+        items.push(MenuItem::Separator);
+
+        if self.slot != TraySlot::Clipboard {
+            let clip_status = if self.render.clipboard_private {
+                format!("{} items · Private", self.render.snap.clipboard_count)
+            } else {
+                format!("{} items", self.render.snap.clipboard_count)
+            };
+            items.push(open_tab_item(
+                format!("Clipboard History — {clip_status}"),
+                MenuIcon::Clipboard,
+                "clipboard",
+            ));
+        }
+
+        items.push(open_tab_item(
+            format_audio_summary(&self.render.snap, self.render.mic_muted),
+            MenuIcon::Audio,
+            "mixer",
+        ));
+        items.push(open_tab_item(
+            format_energy_summary(&self.render.snap),
+            MenuIcon::Brightness,
+            "energy",
+        ));
+        items.push(open_tab_item(
+            "Snippets, Scratchpad & Cleaner".to_string(),
+            MenuIcon::Tools,
+            "tools",
+        ));
         items.push(MenuItem::Separator);
 
         let st_ka = self.state.clone();
         let notify_ka = self.tray_notify.clone();
+        let ka_state = if self.render.keep_awake_active {
+            format!("Active ({})", self.render.snap.keep_awake.mode_label)
+        } else {
+            "Off".to_string()
+        };
         items.push(MenuItem::Checkmark(CheckmarkItem {
-            label: "Keep Awake (30 min)".to_string(),
+            label: format!("Keep Awake (30 min) — {ka_state}"),
             checked: self.render.keep_awake_active,
+            icon_data: menu_icon_png(MenuIcon::KeepAwake(self.render.keep_awake_active)),
             activate: Box::new(move |this: &mut Self| {
                 let mut g = st_ka.lock().unwrap();
                 let st = g.toggle_keep_awake(30);
@@ -344,9 +314,15 @@ impl Tray for KairoItemTray {
 
         let st_mic = self.state.clone();
         let notify_mic = self.tray_notify.clone();
+        let mic_state = if self.render.mic_muted {
+            "Muted"
+        } else {
+            "Active"
+        };
         items.push(MenuItem::Checkmark(CheckmarkItem {
-            label: "Mute Microphone".to_string(),
+            label: format!("Mute Microphone — {mic_state}"),
             checked: self.render.mic_muted,
+            icon_data: menu_icon_png(MenuIcon::Mic(self.render.mic_muted)),
             activate: Box::new(move |this: &mut Self| {
                 use kairo_platform::AudioBackend;
                 let mut g = st_mic.lock().unwrap();
@@ -365,8 +341,14 @@ impl Tray for KairoItemTray {
         if let Some(widget) = self.slot.to_widget() {
             let st_hide = self.state.clone();
             let notify_hide = self.tray_notify.clone();
+            let hide_name = if self.render.label.is_empty() {
+                widget.label().to_string()
+            } else {
+                format!("{} ({})", widget.label(), self.render.label)
+            };
             items.push(MenuItem::Standard(StandardItem {
-                label: format!("Hide {} from Top Bar", widget.label()),
+                label: format!("Hide {hide_name} from Top Bar"),
+                icon_data: menu_icon_png(MenuIcon::Hide),
                 activate: Box::new(move |this: &mut Self| {
                     let mut g = st_hide.lock().unwrap();
                     g.config.top_bar.widgets.retain(|w| *w != widget);
@@ -378,24 +360,21 @@ impl Tray for KairoItemTray {
             }));
         }
 
-        items.push(MenuItem::Standard(StandardItem {
-            label: "Configure Top Bar Items…".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("topbar");
-            }),
-            ..Default::default()
-        }));
-        items.push(MenuItem::Standard(StandardItem {
-            label: "Features Hub & Settings".to_string(),
-            activate: Box::new(|_| {
-                let _ = spawn_ui_process("settings");
-            }),
-            ..Default::default()
-        }));
+        items.push(open_tab_item(
+            "Configure Top Bar Items…".to_string(),
+            MenuIcon::Settings,
+            "topbar",
+        ));
+        items.push(open_tab_item(
+            "Features Hub & Settings".to_string(),
+            MenuIcon::Settings,
+            "settings",
+        ));
 
         let tx = self.shutdown_tx.clone();
         items.push(MenuItem::Standard(StandardItem {
             label: "Quit Kairo Daemon".to_string(),
+            icon_data: menu_icon_png(MenuIcon::Quit),
             activate: Box::new(move |_| {
                 let _ = tx.send(true);
             }),
@@ -403,6 +382,423 @@ impl Tray for KairoItemTray {
         }));
 
         items
+    }
+}
+
+impl KairoItemTray {
+    fn build_primary_detail_items(&self) -> Vec<MenuItem<Self>> {
+        let mut out = Vec::new();
+        let snap = &self.render.snap;
+        let tab = self.slot.default_tab();
+
+        match self.slot {
+            TraySlot::Cpu => {
+                if let Some(ref c) = snap.cpu {
+                    let freq = c
+                        .freq_mhz
+                        .map(|m| format!(" · {:.2} GHz", m as f32 / 1000.0))
+                        .unwrap_or_default();
+                    out.push(open_tab_item(
+                        format!(
+                            "CPU Usage: {:.1}% · {} cores{freq}",
+                            c.total_pct, c.core_count
+                        ),
+                        MenuIcon::Cpu,
+                        tab,
+                    ));
+                    out.push(open_tab_item(
+                        format!(
+                            "Load Average: {:.2} · {:.2} · {:.2}",
+                            c.load_avg_1m, c.load_avg_5m, c.load_avg_15m
+                        ),
+                        MenuIcon::Cpu,
+                        tab,
+                    ));
+                }
+            }
+            TraySlot::Memory => {
+                if let Some(ref m) = snap.memory {
+                    out.push(open_tab_item(
+                        format!(
+                            "Memory: {:.0}% · {} / {} ({})",
+                            m.used_pct,
+                            format_bytes(m.used_bytes),
+                            format_bytes(m.total_bytes),
+                            m.pressure_label()
+                        ),
+                        MenuIcon::Memory,
+                        tab,
+                    ));
+                    let swap = if m.swap_total_bytes > 0 {
+                        format!(
+                            " · Swap: {} / {}",
+                            format_bytes(m.swap_used_bytes),
+                            format_bytes(m.swap_total_bytes)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    out.push(open_tab_item(
+                        format!("Available: {}{swap}", format_bytes(m.available_bytes)),
+                        MenuIcon::Memory,
+                        tab,
+                    ));
+                }
+            }
+            TraySlot::Temperature => {
+                if let Some(ref th) = snap.thermals {
+                    if let Some(c) = th.primary_celsius {
+                        out.push(open_tab_item(
+                            format!(
+                                "{}: {}",
+                                th.primary_label,
+                                format_temp(c, self.render.temp_unit)
+                            ),
+                            MenuIcon::Temperature,
+                            tab,
+                        ));
+                    }
+                    for sensor in th
+                        .sensors
+                        .iter()
+                        .filter(|s| s.label != th.primary_label)
+                        .take(2)
+                    {
+                        out.push(open_tab_item(
+                            format!(
+                                "{}: {}",
+                                sensor.label,
+                                format_temp(sensor.celsius, self.render.temp_unit)
+                            ),
+                            MenuIcon::Temperature,
+                            tab,
+                        ));
+                    }
+                    if let Some(fan) = th.fans.first() {
+                        out.push(open_tab_item(
+                            format!("{}: {} RPM", fan.label, fan.rpm),
+                            MenuIcon::Temperature,
+                            tab,
+                        ));
+                    }
+                }
+            }
+            TraySlot::NetworkDown | TraySlot::NetworkUp => {
+                if let Some(ref n) = snap.network {
+                    out.push(open_tab_item(
+                        format!(
+                            "Download: {} · Session {}",
+                            format_rate(n.rx_bytes_per_sec, self.render.net_unit),
+                            format_bytes(n.session_rx_bytes)
+                        ),
+                        MenuIcon::NetworkDown,
+                        tab,
+                    ));
+                    out.push(open_tab_item(
+                        format!(
+                            "Upload: {} · Session {}",
+                            format_rate(n.tx_bytes_per_sec, self.render.net_unit),
+                            format_bytes(n.session_tx_bytes)
+                        ),
+                        MenuIcon::NetworkUp,
+                        tab,
+                    ));
+                    if n.active_interface.is_some() || n.local_ipv4.is_some() {
+                        out.push(open_tab_item(
+                            format!(
+                                "Interface: {} · {}",
+                                n.active_interface.as_deref().unwrap_or("idle"),
+                                n.local_ipv4.as_deref().unwrap_or("No IPv4")
+                            ),
+                            MenuIcon::Settings,
+                            tab,
+                        ));
+                    }
+                }
+            }
+            TraySlot::Disk => {
+                if let Some(ref d) = snap.disks {
+                    if d.volumes.is_empty() {
+                        if let Some(pct) = d.primary_used_pct {
+                            out.push(open_tab_item(
+                                format!("Disk ({}): {pct:.0}% used", d.primary_mount),
+                                MenuIcon::Disk,
+                                tab,
+                            ));
+                        }
+                    } else {
+                        for vol in d.volumes.iter().take(3) {
+                            out.push(open_tab_item(
+                                format!(
+                                    "Disk ({}): {:.0}% · {} / {}",
+                                    vol.mount_point,
+                                    vol.used_pct,
+                                    format_bytes(vol.used_bytes),
+                                    format_bytes(vol.total_bytes)
+                                ),
+                                MenuIcon::Disk,
+                                tab,
+                            ));
+                        }
+                    }
+                }
+            }
+            TraySlot::Battery => {
+                if let Some(ref p) = snap.power
+                    && let Some(b) = p.batteries.first()
+                {
+                    let watts = b
+                        .power_watts
+                        .map(|w| format!(" · {w:.1} W"))
+                        .unwrap_or_default();
+                    out.push(open_tab_item(
+                        format!("Battery: {:.0}% ({}{watts})", b.capacity_pct, b.status),
+                        MenuIcon::Battery,
+                        tab,
+                    ));
+                    let eta = b
+                        .time_remaining_mins
+                        .map(|m| format!("{}h {}m remaining", m / 60, m % 60))
+                        .unwrap_or_else(|| "Calculating ETA".to_string());
+                    let ac = match p.ac_online {
+                        Some(true) => "AC Online",
+                        Some(false) => "On Battery",
+                        None => "Power Status",
+                    };
+                    out.push(open_tab_item(
+                        format!("{eta} · {ac}"),
+                        MenuIcon::Brightness,
+                        tab,
+                    ));
+                }
+            }
+            TraySlot::KeepAwake => {
+                let status = if self.render.keep_awake_active {
+                    format!("Keep Awake: Active ({})", snap.keep_awake.mode_label)
+                } else {
+                    "Keep Awake: Off".to_string()
+                };
+                out.push(open_tab_item(
+                    status,
+                    MenuIcon::KeepAwake(self.render.keep_awake_active),
+                    tab,
+                ));
+            }
+            TraySlot::MicMute => {
+                let status = if self.render.mic_muted {
+                    "Microphone: Muted"
+                } else {
+                    "Microphone: Active"
+                };
+                out.push(open_tab_item(
+                    status.to_string(),
+                    MenuIcon::Mic(self.render.mic_muted),
+                    tab,
+                ));
+            }
+            TraySlot::Clipboard => {
+                let priv_tag = if self.render.clipboard_private {
+                    " · Private Mode"
+                } else {
+                    ""
+                };
+                out.push(open_tab_item(
+                    format!("Clipboard: {} items{priv_tag}", snap.clipboard_count),
+                    MenuIcon::Clipboard,
+                    tab,
+                ));
+                out.push(MenuItem::Separator);
+                if self.render.recent_clips.is_empty() {
+                    out.push(MenuItem::Standard(StandardItem {
+                        label: "Clipboard history empty".to_string(),
+                        enabled: false,
+                        icon_data: menu_icon_png(MenuIcon::Clipboard),
+                        ..Default::default()
+                    }));
+                } else {
+                    for clip in &self.render.recent_clips {
+                        let prefix = if clip.pinned { "★ " } else { "" };
+                        let short = truncate_chars(&clip.preview, 42);
+                        let id = clip.id;
+                        let st = self.state.clone();
+                        out.push(MenuItem::Standard(StandardItem {
+                            label: format!("{prefix}{short}"),
+                            icon_data: menu_icon_png(MenuIcon::Clipboard),
+                            activate: Box::new(move |_| {
+                                let mut g = st.lock().unwrap();
+                                let _ = g.select_clipboard_item(id, false);
+                            }),
+                            ..Default::default()
+                        }));
+                    }
+                }
+                out.push(MenuItem::Separator);
+                let st_priv = self.state.clone();
+                let notify_priv = self.tray_notify.clone();
+                out.push(MenuItem::Checkmark(CheckmarkItem {
+                    label: "Private Clipboard Mode".to_string(),
+                    checked: self.render.clipboard_private,
+                    icon_data: menu_icon_png(MenuIcon::Settings),
+                    activate: Box::new(move |this: &mut Self| {
+                        let mut g = st_priv.lock().unwrap();
+                        let next = !g.config.clipboard.private_mode;
+                        g.config.clipboard.private_mode = next;
+                        g.snapshot.clipboard_private = next;
+                        let _ = g.config.save_atomic(&g.config_path);
+                        this.render.clipboard_private = next;
+                        notify_priv.notify_one();
+                    }),
+                    ..Default::default()
+                }));
+                out.push(open_tab_item(
+                    "Open Clipboard History".to_string(),
+                    MenuIcon::Clipboard,
+                    "clipboard",
+                ));
+            }
+            TraySlot::HubFallback => {
+                out.push(open_tab_item(
+                    format!("Kairo — {}", self.render.tooltip),
+                    MenuIcon::Hub,
+                    "system",
+                ));
+            }
+        }
+
+        if out.is_empty() {
+            out.push(open_tab_item(
+                self.render.tooltip.clone(),
+                self.slot
+                    .menu_icon(self.render.keep_awake_active, self.render.mic_muted),
+                tab,
+            ));
+        }
+
+        out
+    }
+
+    fn build_other_metric_items(&self) -> Vec<MenuItem<Self>> {
+        let mut out = Vec::new();
+        let snap = &self.render.snap;
+
+        if self.slot != TraySlot::Cpu
+            && let Some(ref c) = snap.cpu
+        {
+            out.push(open_tab_item(
+                format!("CPU: {:.1}% (Load {:.2})", c.total_pct, c.load_avg_1m),
+                MenuIcon::Cpu,
+                "system",
+            ));
+        }
+        if self.slot != TraySlot::Memory
+            && let Some(ref m) = snap.memory
+        {
+            out.push(open_tab_item(
+                format!(
+                    "RAM: {:.0}% ({} / {})",
+                    m.used_pct,
+                    format_bytes(m.used_bytes),
+                    format_bytes(m.total_bytes)
+                ),
+                MenuIcon::Memory,
+                "system",
+            ));
+        }
+        if self.slot != TraySlot::Temperature
+            && let Some(ref th) = snap.thermals
+            && let Some(c) = th.primary_celsius
+        {
+            out.push(open_tab_item(
+                format!(
+                    "Temp ({}): {}",
+                    th.primary_label,
+                    format_temp(c, self.render.temp_unit)
+                ),
+                MenuIcon::Temperature,
+                "system",
+            ));
+        }
+        if !matches!(self.slot, TraySlot::NetworkDown | TraySlot::NetworkUp)
+            && let Some(ref n) = snap.network
+        {
+            out.push(open_tab_item(
+                format!(
+                    "Download: {}",
+                    format_rate(n.rx_bytes_per_sec, self.render.net_unit)
+                ),
+                MenuIcon::NetworkDown,
+                "system",
+            ));
+            out.push(open_tab_item(
+                format!(
+                    "Upload: {}",
+                    format_rate(n.tx_bytes_per_sec, self.render.net_unit)
+                ),
+                MenuIcon::NetworkUp,
+                "system",
+            ));
+        }
+        if self.slot != TraySlot::Disk
+            && let Some(ref d) = snap.disks
+            && let Some(pct) = d.primary_used_pct
+        {
+            out.push(open_tab_item(
+                format!("Disk ({}): {pct:.0}%", d.primary_mount),
+                MenuIcon::Disk,
+                "system",
+            ));
+        }
+        if self.slot != TraySlot::Battery
+            && let Some(ref p) = snap.power
+            && let Some(b) = p.batteries.first()
+        {
+            out.push(open_tab_item(
+                format!("Battery: {:.0}% ({})", b.capacity_pct, b.status),
+                MenuIcon::Battery,
+                "energy",
+            ));
+        }
+
+        out
+    }
+}
+
+fn open_tab_item(label: String, icon: MenuIcon, tab: &'static str) -> MenuItem<KairoItemTray> {
+    MenuItem::Standard(StandardItem {
+        label,
+        icon_data: menu_icon_png(icon),
+        activate: Box::new(move |_| {
+            let _ = spawn_ui_process(tab);
+        }),
+        ..Default::default()
+    })
+}
+
+fn format_audio_summary(snap: &TelemetrySnapshot, mic_muted: bool) -> String {
+    let out_str = match (snap.audio_muted, snap.audio_volume_pct) {
+        (Some(true), _) => "Vol Muted".to_string(),
+        (_, Some(v)) => format!("Vol {v}%"),
+        _ => "Mixer".to_string(),
+    };
+    let mic_str = if mic_muted { "Mic Muted" } else { "Mic On" };
+    format!("Audio Mixer — {out_str} · {mic_str}")
+}
+
+fn format_energy_summary(snap: &TelemetrySnapshot) -> String {
+    let mut parts = Vec::new();
+    if let Some(b) = snap.brightness_pct {
+        parts.push(format!("Brightness {b}%"));
+    }
+    if let Some(bat) = snap.power.as_ref().and_then(|p| p.batteries.first()) {
+        parts.push(format!("Bat {:.0}%", bat.capacity_pct));
+    }
+    if snap.keep_awake.active {
+        parts.push(format!("Awake {}", snap.keep_awake.mode_label));
+    }
+    if parts.is_empty() {
+        "Energy & Brightness".to_string()
+    } else {
+        format!("Energy & Brightness — {}", parts.join(" · "))
     }
 }
 
@@ -795,6 +1191,9 @@ pub fn compute_slot_render(
         keep_awake_active: ka_active,
         mic_muted,
         clipboard_private: clip_priv,
+        temp_unit: cfg.monitor.temp_unit,
+        net_unit: cfg.monitor.network_unit,
+        snap: snap.clone(),
         recent_clips: if slot == TraySlot::Clipboard {
             clips.to_vec()
         } else {

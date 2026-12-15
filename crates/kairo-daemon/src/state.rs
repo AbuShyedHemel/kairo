@@ -42,7 +42,11 @@ pub struct DaemonState {
     pub alert_cooldowns: HashMap<&'static str, Instant>,
     pub last_auto_clear_check: Instant,
     pub cached_mic_muted: Option<bool>,
+    pub cached_audio_volume_pct: Option<u32>,
+    pub cached_audio_muted: Option<bool>,
+    pub cached_brightness_pct: Option<u32>,
     pub last_mic_probe: Instant,
+    pub last_display_probe: Instant,
 }
 
 impl DaemonState {
@@ -74,7 +78,11 @@ impl DaemonState {
             alert_cooldowns: HashMap::new(),
             last_auto_clear_check: Instant::now(),
             cached_mic_muted: None,
+            cached_audio_volume_pct: None,
+            cached_audio_muted: None,
+            cached_brightness_pct: None,
             last_mic_probe: Instant::now() - Duration::from_secs(60),
+            last_display_probe: Instant::now() - Duration::from_secs(60),
         };
         st.snapshot.clipboard_count = clipboard_count;
         st.snapshot.clipboard_private = st.config.clipboard.private_mode;
@@ -153,16 +161,42 @@ impl DaemonState {
             },
         };
 
-        // Lightweight periodic mic mute probe only when MicMute feature is enabled (every 6s)
-        if self.config.is_enabled(KairoFeature::MicMute) {
+        // Lightweight periodic audio volume & mic mute probe (every 6s when enabled)
+        if self.config.is_enabled(KairoFeature::MicMute)
+            || self.config.is_enabled(KairoFeature::SoundMixer)
+        {
             if self.last_mic_probe.elapsed() >= Duration::from_secs(6) {
                 self.last_mic_probe = Instant::now();
                 if let Ok(st) = self.audio.query_state() {
                     self.cached_mic_muted = Some(st.mic_muted);
+                    if let Some(def_sink) = st
+                        .sinks
+                        .iter()
+                        .find(|s| s.is_default)
+                        .or_else(|| st.sinks.first())
+                    {
+                        self.cached_audio_volume_pct =
+                            Some((def_sink.volume * 100.0).round().max(0.0) as u32);
+                        self.cached_audio_muted = Some(def_sink.muted);
+                    }
                 }
             }
         } else {
             self.cached_mic_muted = None;
+            self.cached_audio_volume_pct = None;
+            self.cached_audio_muted = None;
+        }
+
+        // Fast sysfs-only display brightness probe (every 3s, zero subprocesses)
+        if self.config.is_enabled(KairoFeature::DisplayBrightness) {
+            if self.last_display_probe.elapsed() >= Duration::from_secs(3) {
+                self.last_display_probe = Instant::now();
+                if let Ok(monitors) = self.display.list_monitors(false) {
+                    self.cached_brightness_pct = monitors.first().map(|m| m.brightness_pct);
+                }
+            }
+        } else {
+            self.cached_brightness_pct = None;
         }
 
         // Auto-clear old clipboard entries when configured
@@ -190,7 +224,14 @@ impl DaemonState {
             disks,
             power,
             keep_awake,
-            mic_muted: self.cached_mic_muted,
+            mic_muted: if self.config.is_enabled(KairoFeature::MicMute) {
+                self.cached_mic_muted
+            } else {
+                None
+            },
+            audio_volume_pct: self.cached_audio_volume_pct,
+            audio_muted: self.cached_audio_muted,
+            brightness_pct: self.cached_brightness_pct,
             clipboard_count,
             clipboard_private: self.config.clipboard.private_mode,
             top_bar_summary: String::new(),

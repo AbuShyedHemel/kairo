@@ -220,13 +220,21 @@ impl KairoDbusService {
     }
 
     fn set_audio_volume(&self, node_id: u32, volume: f64) -> bool {
-        let guard = self.state.lock().unwrap();
-        guard.audio.set_node_volume(node_id, volume as f32).is_ok()
+        let mut guard = self.state.lock().unwrap();
+        let ok = guard.audio.set_node_volume(node_id, volume as f32).is_ok();
+        if ok {
+            guard.last_mic_probe = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        }
+        ok
     }
 
     fn set_audio_mute(&self, node_id: u32, muted: bool) -> bool {
-        let guard = self.state.lock().unwrap();
-        guard.audio.set_node_mute(node_id, muted).is_ok()
+        let mut guard = self.state.lock().unwrap();
+        let ok = guard.audio.set_node_mute(node_id, muted).is_ok();
+        if ok {
+            guard.last_mic_probe = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        }
+        ok
     }
 
     fn set_default_sink(&self, node_id: u32) -> bool {
@@ -277,8 +285,14 @@ impl KairoDbusService {
     }
 
     fn set_display_brightness(&self, monitor_id: &str, pct: u32) -> bool {
-        let guard = self.state.lock().unwrap();
-        guard.display.set_brightness(monitor_id, pct).is_ok()
+        let mut guard = self.state.lock().unwrap();
+        let ok = guard.display.set_brightness(monitor_id, pct).is_ok();
+        if ok {
+            guard.cached_brightness_pct = Some(pct.min(100));
+            guard.snapshot.brightness_pct = guard.cached_brightness_pct;
+            self.tray_notify.notify_one();
+        }
+        ok
     }
 
     fn get_quick_toggle_state_json(&self) -> String {

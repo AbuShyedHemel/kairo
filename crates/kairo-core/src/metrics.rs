@@ -139,6 +139,12 @@ pub struct TelemetrySnapshot {
     pub power: Option<PowerMetrics>,
     pub keep_awake: KeepAwakeStatus,
     pub mic_muted: Option<bool>,
+    #[serde(default)]
+    pub audio_volume_pct: Option<u32>,
+    #[serde(default)]
+    pub audio_muted: Option<bool>,
+    #[serde(default)]
+    pub brightness_pct: Option<u32>,
     pub clipboard_count: usize,
     pub clipboard_private: bool,
     pub top_bar_summary: String,
