@@ -21,6 +21,12 @@
 ## Screenshots
 
 <p align="center">
+  <a href="docs/media/kairo-intro.mp4"><img src="docs/media/kairo-intro-poster.jpg" width="860" alt="Watch the Kairo product intro video (42 seconds, with music)"></a>
+  <br>
+  <sub>▶ <a href="docs/media/kairo-intro.mp4">Watch the 42-second product intro</a> (1080p, with music)</sub>
+</p>
+
+<p align="center">
   <img src="docs/media/kairo-demo.gif" width="860" alt="Kairo demo: top-bar stats, the tabbed menu (System, AI, Clipboard, Controls) and the control panel">
   <br>
   <sub>35-second tour · <a href="docs/media/kairo-demo.mp4">download the MP4 (1280×720)</a></sub>
