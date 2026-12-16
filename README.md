@@ -22,8 +22,6 @@
 
 Linux users often stack five or six separate panel extensions and tray apps just to see live **CPU, RAM, real hardware temperatures, network speeds, disk usage, clipboard history, per-app volume, keep-awake, and display brightness**. Each extra runtime burns memory, schedules independent polling loops, and scatters settings across different tools.
 
-**Kairo** brings them together behind a clean, local-first, modular architecture inspired by [Vorssaint](https://github.com/vorssaint/vorssaint-utils):
-
 - **Ultra-lightweight pure-Rust background daemon (`kairo-daemon`)**: No GTK or OpenGL loaded in the background — reads `/proc` and `/sys` directly with pre-allocated buffers for minimal RAM and near-zero CPU wakeups.
 - **Enable only what you use (Modular Features Hub)**: Disabled modules tear down their pollers and listeners completely (0% CPU), while preserving your settings.
 - **Universal Linux + Native GNOME Top Bar**:
