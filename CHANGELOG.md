@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - AI Usage update interval (`[ai_usage] refresh_interval_ms`, 250 ms – 60 min, default 20 s), set on the AI Usage page in ms, seconds or minutes and applied without a restart.
 - Cost uses Anthropic list prices per model, including 5-minute vs 1-hour cache writes, cache reads, fast mode and web searches; responses logged once per content block are de-duplicated. Log reading is incremental and runs on its own thread, which exists only while the feature is enabled.
 - The GNOME extension now draws any top-bar item the daemon describes (icon, text and colour), so items added in later Kairo versions appear without logging out and back in.
+- README screenshots (top bar, menu tabs, control panel) and a 35-second demo video (`docs/media/`), made with demo data.
 
 ### Changed
 - Redesigned GNOME extension menu: tabs for System, AI, Clipboard and Controls. System has CPU and memory history charts, temperature and disk bars, and a combined download/upload chart. AI shows today's cost and 5-hour and weekly limit bars. Clipboard has a private-mode switch and the recent items. Controls has Keep Awake and microphone toggles, volume and brightness levels, and shortcuts into Kairo. Charts redraw only while the menu is open.
