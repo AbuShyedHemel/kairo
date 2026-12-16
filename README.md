@@ -18,6 +18,42 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <a href="docs/media/kairo-intro.mp4"><img src="docs/media/kairo-intro-poster.jpg" width="860" alt="Watch the Kairo product intro video (42 seconds, with music)"></a>
+  <br>
+  <sub>▶ <a href="docs/media/kairo-intro.mp4">Watch the 42-second product intro</a> (1080p, with music)</sub>
+</p>
+
+<p align="center">
+  <img src="docs/media/kairo-demo.gif" width="860" alt="Kairo demo: top-bar stats, the tabbed menu (System, AI, Clipboard, Controls) and the control panel">
+  <br>
+  <sub>35-second tour · <a href="docs/media/kairo-demo.mp4">download the MP4 (1280×720)</a></sub>
+</p>
+
+**Top bar** (GNOME extension): AI cost, 5-hour / weekly plan limits, CPU, RAM, temperature, download / upload and disk, each in a fixed width so the bar never shifts.
+
+<p align="center">
+  <img src="docs/media/topbar.png" alt="Kairo items in the GNOME top bar">
+</p>
+
+**Top-bar menu**: live charts and quick controls in four tabs.
+
+<p align="center">
+  <img src="docs/media/menu-tabs.png" alt="Kairo top-bar menu: System, AI, Clipboard and Controls tabs">
+</p>
+
+**Control panel**
+
+| System | AI Usage | Top Bar |
+|:---:|:---:|:---:|
+| <img src="docs/media/app-system.png" alt="System page with processor, memory, temperature and network cards"> | <img src="docs/media/app-ai-usage.png" alt="AI Usage page with plan limits, cost totals and daily cost chart"> | <img src="docs/media/app-topbar.png" alt="Top Bar page for choosing and ordering items"> |
+
+<sub>Screenshots use made-up demo data.</sub>
+
+---
+
 ## Why Kairo?
 
 Linux users often stack five or six separate panel extensions and tray apps just to see live **CPU, RAM, real hardware temperatures, network speeds, disk usage, clipboard history, per-app volume, keep-awake, and display brightness**. Each extra runtime burns memory, schedules independent polling loops, and scatters settings across different tools.
