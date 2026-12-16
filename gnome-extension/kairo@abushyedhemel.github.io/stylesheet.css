@@ -17,6 +17,46 @@
 }
 
 .kairo-pill-active .kairo-pill-icon,
+/* Network speeds: short text in a fixed width, so changing values never shift the bar. */
+.kairo-pill-label-rate {
+    /* Fits the longest compact value ("999 K") so the bar never shifts. */
+    min-width: 3.3em;
+    text-align: left;
+}
+
+/* AI plan limits: two compact rows (5-hour on top, weekly below). */
+.kairo-pill-stack {
+    spacing: 0;
+    padding-left: 2px;
+}
+
+.kairo-pill-stack-row {
+    spacing: 4px;
+}
+
+.kairo-pill-stack-tag {
+    font-size: 0.62em;
+    font-weight: bold;
+    color: rgba(255, 255, 255, 0.55);
+    min-width: 1.6em;
+}
+
+.kairo-pill-stack-value {
+    min-width: 2.4em;
+    font-size: 0.68em;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.kairo-pill-stack-warn {
+    color: #fbbf24;
+}
+
+.kairo-pill-stack-crit {
+    color: #f87171;
+}
+
 .kairo-pill-active .kairo-pill-label {
     color: #38bdf8;
 }
@@ -30,12 +70,293 @@
     color: #fbbf24;
 }
 
-.kairo-menu-header {
-    font-weight: bold;
-    font-size: 0.95em;
+.kairo-pill-ai .kairo-pill-icon {
+    color: #c084fc;
 }
 
-.kairo-menu-sub {
-    font-size: 0.85em;
-    opacity: 0.78;
+/* ── Dropdown menu ─────────────────────────────────────────────────────── */
+
+.kairo-menu-item,
+.kairo-menu-item:hover,
+.kairo-menu-item:focus {
+    padding: 0;
+    background-color: transparent;
+}
+
+.kairo-menu {
+    /* Fixed width: changing values must not resize the open menu. */
+    width: 400px;
+    padding: 6px 8px 4px;
+    spacing: 10px;
+}
+
+.kairo-menu-head {
+    spacing: 10px;
+    padding: 0 2px;
+}
+
+.kairo-head-icon {
+    color: #60a5fa;
+}
+
+.kairo-head-title {
+    font-weight: bold;
+    font-size: 1.05em;
+}
+
+.kairo-head-sub {
+    font-size: 0.8em;
+    opacity: 0.65;
+}
+
+.kairo-icon-button {
+    padding: 6px;
+    border-radius: 999px;
+}
+
+.kairo-icon-button:hover,
+.kairo-icon-button:focus {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kairo-tabs {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 3px;
+    spacing: 3px;
+}
+
+.kairo-tab {
+    padding: 6px 4px;
+    border-radius: 8px;
+    font-size: 0.9em;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.kairo-tab:hover,
+.kairo-tab:focus {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+}
+
+.kairo-tab-active,
+.kairo-tab-active:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.kairo-page {
+    spacing: 8px;
+}
+
+.kairo-row {
+    spacing: 8px;
+}
+
+.kairo-tile {
+    background-color: rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    padding: 10px 12px;
+    spacing: 4px;
+}
+
+.kairo-tile-head {
+    spacing: 6px;
+}
+
+.kairo-tile-icon {
+    opacity: 0.75;
+}
+
+.kairo-tile-title {
+    font-size: 0.8em;
+    font-weight: 600;
+    opacity: 0.7;
+}
+
+.kairo-tile-value {
+    font-size: 1.35em;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+
+.kairo-tile-detail {
+    font-size: 0.78em;
+    opacity: 0.6;
+}
+
+.kairo-chart {
+    margin-top: 4px;
+}
+
+.kairo-bar {
+    margin-top: 6px;
+}
+
+.kairo-ai-hero {
+    spacing: 8px;
+}
+
+.kairo-hero-value {
+    font-size: 1.9em;
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+
+.kairo-chip {
+    font-size: 0.75em;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kairo-chip-on {
+    background-color: rgba(74, 222, 128, 0.18);
+    color: #4ade80;
+}
+
+.kairo-meter-row {
+    spacing: 2px;
+    padding-top: 6px;
+}
+
+.kairo-meter-title {
+    font-weight: 600;
+    font-size: 0.9em;
+}
+
+.kairo-meter-value {
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+}
+
+.kairo-section-title {
+    font-size: 0.78em;
+    font-weight: bold;
+    opacity: 0.55;
+    padding: 4px 4px 0;
+}
+
+.kairo-link {
+    padding: 8px 10px;
+    border-radius: 10px;
+}
+
+.kairo-link > StBoxLayout {
+    spacing: 10px;
+}
+
+.kairo-link:hover,
+.kairo-link:focus {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.kairo-link-label {
+    font-size: 0.92em;
+}
+
+.kairo-link-detail {
+    font-size: 0.8em;
+    opacity: 0.6;
+}
+
+.kairo-link-arrow {
+    opacity: 0.4;
+}
+
+.kairo-quit {
+    margin-top: 4px;
+}
+
+.kairo-quit .kairo-link-icon,
+.kairo-quit .kairo-link-label {
+    color: #f87171;
+}
+
+.kairo-quit:hover,
+.kairo-quit:focus {
+    background-color: rgba(248, 113, 113, 0.14);
+}
+
+.kairo-clip-list {
+    spacing: 2px;
+}
+
+.kairo-clip-row {
+    padding: 7px 10px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.kairo-clip-row > StBoxLayout {
+    spacing: 6px;
+}
+
+.kairo-clip-row:hover,
+.kairo-clip-row:focus {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kairo-clip-text {
+    font-size: 0.88em;
+}
+
+.kairo-clip-pin {
+    color: #fbbf24;
+}
+
+.kairo-toggle {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.kairo-toggle > StBoxLayout {
+    spacing: 3px;
+}
+
+.kairo-toggle:hover,
+.kairo-toggle:focus {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.kairo-toggle-title {
+    font-weight: 600;
+    font-size: 0.92em;
+}
+
+.kairo-toggle-sub {
+    font-size: 0.78em;
+    opacity: 0.65;
+}
+
+.kairo-toggle-on {
+    background-color: rgba(56, 189, 248, 0.22);
+}
+
+.kairo-toggle-on .kairo-toggle-icon {
+    color: #38bdf8;
+}
+
+.kairo-toggle-alert {
+    background-color: rgba(248, 113, 113, 0.2);
+}
+
+.kairo-toggle-alert .kairo-toggle-icon {
+    color: #f87171;
+}
+
+.kairo-empty {
+    spacing: 6px;
+    padding: 16px 8px;
+}
+
+.kairo-empty-icon {
+    color: #c084fc;
+}
+
+.kairo-empty-title {
+    font-weight: bold;
 }

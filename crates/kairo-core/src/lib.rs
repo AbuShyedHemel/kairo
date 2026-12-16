@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod ai_usage;
 pub mod clipboard;
 pub mod config;
 pub mod features;

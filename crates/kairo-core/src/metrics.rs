@@ -148,6 +148,30 @@ pub struct TelemetrySnapshot {
     pub clipboard_count: usize,
     pub clipboard_private: bool,
     pub top_bar_summary: String,
+    #[serde(default)]
+    pub ai_usage: Option<crate::ai_usage::AiUsageBrief>,
+    /// The visible top-bar items in order, ready to draw. Lets the GNOME extension
+    /// show items it has no code of its own for, so new ones appear without a re-login.
+    #[serde(default)]
+    pub top_bar_items: Vec<TopBarItem>,
+}
+
+/// One top-bar item as the daemon would draw it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TopBarItem {
+    /// Widget id, e.g. `ai-limits`.
+    pub id: String,
+    /// Icon name, e.g. `kairo-ai-limit-symbolic`.
+    pub icon: String,
+    /// Absolute path of that icon's SVG, written by the daemon at startup.
+    pub icon_path: String,
+    /// Label next to the icon; empty for icon-only items.
+    pub text: String,
+    pub tooltip: String,
+    /// Control panel page to open, e.g. `ai`.
+    pub tab: String,
+    /// Highlight: empty, `active`, `alert`, `private` or `ai`.
+    pub style: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

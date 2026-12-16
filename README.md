@@ -56,6 +56,11 @@ Linux users often stack five or six separate panel extensions and tray apps just
 - **Display Brightness**: Rootless internal laptop backlight control (`systemd-logind` `SetBrightness`) + external monitor DDC/CI control (`ddcutil`).
 - **Quick Toggles**: Dark/Light mode, Power Profile, Bluetooth, Do Not Disturb, Lock Screen, and Empty Trash.
 
+### AI Usage (opt-in)
+- **Claude Code tokens & estimated cost**: Today, last 7 and 30 days, a 14-day cost chart, token mix (input, output, cache write, cache read), per-model and per-session breakdowns, and an optional top-bar readout of today's cost.
+- **Plan limits**: 5-hour and weekly limit used (%), a 24-hour history chart, and an optional `5h 42% · Wk 18%` top-bar item. Read from the Claude desktop app's own history file, so it needs the desktop app installed and signed in.
+- **Local and read-only**: Parses Claude Code's own session logs in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR`) incrementally; nothing is uploaded. Costs are estimates at Anthropic API list prices; Pro and Max plans are not billed per token.
+
 ### Everyday Productivity Tools
 - **Text Snippets**: Searchable snippet library with dynamic `{{date}}`, `{{time}}`, `{{datetime}}`, `{{clipboard}}`, and `{{uuid}}` variables.
 - **Scratchpad**: Multi-tab autosaved notes with live character/word counts and `.md` export.

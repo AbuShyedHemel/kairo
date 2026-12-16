@@ -42,6 +42,9 @@ pub enum KairoFeature {
     ColorPicker,
     ScreenshotCapture,
     SystemCleaner,
+
+    // AI Tools
+    AiUsage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -52,6 +55,7 @@ pub enum FeatureGroup {
     Sound,
     EnergyDisplay,
     Tools,
+    Ai,
 }
 
 impl FeatureGroup {
@@ -62,6 +66,7 @@ impl FeatureGroup {
             FeatureGroup::Sound,
             FeatureGroup::EnergyDisplay,
             FeatureGroup::Tools,
+            FeatureGroup::Ai,
         ]
     }
 
@@ -72,6 +77,7 @@ impl FeatureGroup {
             FeatureGroup::Sound => "Sound & Microphone",
             FeatureGroup::EnergyDisplay => "Energy & Display",
             FeatureGroup::Tools => "Everyday Tools",
+            FeatureGroup::Ai => "AI Usage",
         }
     }
 
@@ -92,6 +98,9 @@ impl FeatureGroup {
             FeatureGroup::Tools => {
                 "Text snippets, Markdown scratchpad, color picker, screenshot launcher, and system cleaner."
             }
+            FeatureGroup::Ai => {
+                "Token and estimated cost tracking for AI coding tools, read from local logs only."
+            }
         }
     }
 }
@@ -109,6 +118,7 @@ pub enum SystemCapability {
     PortalScreenshot,
     DesktopSettings,
     UserCacheWrite,
+    AiToolLogs,
 }
 
 impl SystemCapability {
@@ -124,6 +134,7 @@ impl SystemCapability {
             SystemCapability::PortalScreenshot,
             SystemCapability::DesktopSettings,
             SystemCapability::UserCacheWrite,
+            SystemCapability::AiToolLogs,
         ]
     }
 
@@ -139,6 +150,7 @@ impl SystemCapability {
             SystemCapability::PortalScreenshot => "XDG Portal Screenshot & PickColor",
             SystemCapability::DesktopSettings => "Desktop Theme & Power Toggles",
             SystemCapability::UserCacheWrite => "User Local Data & Cache Cleanup",
+            SystemCapability::AiToolLogs => "AI Coding Tool Logs (read-only)",
         }
     }
 
@@ -173,6 +185,9 @@ impl SystemCapability {
             }
             SystemCapability::UserCacheWrite => {
                 "Writes local SQLite history, notes, and cleans user-confirmed cache/trash targets."
+            }
+            SystemCapability::AiToolLogs => {
+                "Reads Claude Code session logs in ~/.claude/projects to total tokens. Never writes them and never sends anything over the network."
             }
         }
     }
@@ -211,7 +226,7 @@ impl FeaturePreset {
                 "Replaces Vitals, Diskspace, Clipboard Indicator, Caffeine, and Brightness with minimal overhead."
             }
             FeaturePreset::Developer => {
-                "Top Bar Essentials plus Processes, Port Manager, URL Cleaner, Snippets, and Scratchpad."
+                "Top Bar Essentials plus Processes, Port Manager, URL Cleaner, Snippets, Scratchpad, and AI Usage."
             }
             FeaturePreset::FullSuite => {
                 "Enables every Kairo module across monitor, clipboard, sound, energy, and tools."
@@ -493,6 +508,16 @@ pub const FEATURE_CATALOG: &[FeatureDescriptor] = &[
         top_bar_widget: false,
         capabilities: &[SystemCapability::UserCacheWrite],
     },
+    FeatureDescriptor {
+        feature: KairoFeature::AiUsage,
+        id: "ai-usage",
+        group: FeatureGroup::Ai,
+        title: "AI Usage Tracker",
+        summary: "Claude Code tokens, estimated cost by day, model and session, plus a top-bar cost readout.",
+        default_enabled: false,
+        top_bar_widget: true,
+        capabilities: &[SystemCapability::AiToolLogs],
+    },
 ];
 
 impl KairoFeature {
@@ -575,6 +600,7 @@ pub fn preset_feature_map(preset: FeaturePreset) -> BTreeMap<KairoFeature, bool>
                     KairoFeature::Scratchpad,
                     KairoFeature::ColorPicker,
                     KairoFeature::ScreenshotCapture,
+                    KairoFeature::AiUsage,
                 ],
             );
         }
@@ -631,7 +657,7 @@ mod tests {
             assert!(ids.insert(desc.id), "duplicate id {}", desc.id);
             assert_eq!(KairoFeature::from_id(desc.id), Some(desc.feature));
         }
-        assert_eq!(FEATURE_CATALOG.len(), 25);
+        assert_eq!(FEATURE_CATALOG.len(), 26);
     }
 
     #[test]

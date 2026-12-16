@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use anyhow::Result;
+use kairo_core::ai_usage::AiUsageSummary;
 use kairo_core::clipboard::ClipboardEntry;
 use kairo_core::config::KairoConfig;
 use kairo_core::metrics::{
@@ -77,6 +78,12 @@ impl KairoClient {
 
     pub fn snapshot(&self) -> Result<TelemetrySnapshot> {
         let raw: String = self.proxy()?.call("GetSnapshotJson", &())?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    /// `None` while AI Usage is disabled or its first log scan is still running.
+    pub fn ai_usage(&self) -> Result<Option<AiUsageSummary>> {
+        let raw: String = self.proxy()?.call("GetAiUsageJson", &())?;
         Ok(serde_json::from_str(&raw)?)
     }
 

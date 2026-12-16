@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
     about = "Kairo — Lightweight modular Linux top-bar monitor and utility suite"
 )]
 pub struct Cli {
-    /// Open unified control panel to a specific tab (system, clipboard, mixer, energy, tools, topbar, settings)
+    /// Open unified control panel to a specific tab (system, ai, clipboard, mixer, energy, tools, topbar, settings)
     #[arg(long, value_name = "TAB")]
     pub panel: Option<String>,
 

@@ -203,7 +203,7 @@ struct PageInfo {
     icons: &'static [&'static str],
 }
 
-const PAGES: [PageInfo; 7] = [
+const PAGES: [PageInfo; 8] = [
     PageInfo {
         id: "system",
         title: "System",
@@ -213,6 +213,12 @@ const PAGES: [PageInfo; 7] = [
             "org.gnome.SystemMonitor-symbolic",
             "kairo-cpu-symbolic",
         ],
+    },
+    PageInfo {
+        id: "ai",
+        title: "AI Usage",
+        subtitle: "Claude Code tokens and estimated cost",
+        icons: &["kairo-ai-symbolic", "starred-symbolic"],
     },
     PageInfo {
         id: "clipboard",
@@ -297,6 +303,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
         .build();
 
     let system_tab = SystemTab::new(client.clone(), toast_overlay.clone());
+    let ai_tab = views::ai_tab::AiTab::new(client.clone(), toast_overlay.clone());
     let clipboard_tab = ClipboardTab::new(client.clone(), toast_overlay.clone());
     let mixer_tab = MixerTab::new(client.clone(), toast_overlay.clone());
     let energy_tab = EnergyTab::new(client.clone(), toast_overlay.clone());
@@ -304,8 +311,9 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
     let topbar_tab = TopBarTab::new(client.clone(), toast_overlay.clone());
     let settings_tab = SettingsTab::new(client.clone(), toast_overlay.clone());
 
-    let roots: [&gtk4::Widget; 7] = [
+    let roots: [&gtk4::Widget; 8] = [
         system_tab.root.upcast_ref(),
+        ai_tab.root.upcast_ref(),
         clipboard_tab.root.upcast_ref(),
         mixer_tab.root.upcast_ref(),
         energy_tab.root.upcast_ref(),
@@ -347,8 +355,8 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
     sidebar_list.set_header_func(|row, _before| {
         let section = match row.index() {
             0 => Some("Monitor"),
-            1 => Some("Utilities"),
-            5 => Some("Preferences"),
+            2 => Some("Utilities"),
+            6 => Some("Preferences"),
             _ => None,
         };
         row.set_header(
@@ -486,6 +494,9 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
         energy_tab.update_keep_awake(&snap.keep_awake);
         clipboard_tab.set_private_ui(snap.clipboard_private);
         topbar_tab.update_live(&snap, cfg);
+        if target == "ai" {
+            ai_tab.refresh(Some(cfg));
+        }
     }
 
     // Periodic UI refresh ONLY while the control window is open. Config rarely
@@ -495,6 +506,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
     let ene_t = energy_tab.clone();
     let clip_t = clipboard_tab.clone();
     let topbar_t = topbar_tab.clone();
+    let ai_t = ai_tab.clone();
     let stack_t = stack.clone();
     let win_weak = window.downgrade();
     let tick = Rc::new(std::cell::Cell::new(0u32));
@@ -531,6 +543,7 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
                     Some("energy") => ene_t.update_keep_awake(&snap.keep_awake),
                     Some("clipboard") => clip_t.set_private_ui(snap.clipboard_private),
                     Some("topbar") => topbar_t.update_live(&snap, cfg),
+                    Some("ai") => ai_t.refresh(Some(cfg)),
                     _ => {}
                 }
             }
@@ -548,8 +561,10 @@ fn build_main_window(app: &adw::Application, initial_tab: &str) -> Option<gtk4::
     let topbar_switch = topbar_tab.clone();
     let settings_switch = settings_tab.clone();
     let sys_switch = system_tab.clone();
+    let ai_switch = ai_tab.clone();
     stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
         Some("system") => sys_switch.refresh_processes_and_ports(),
+        Some("ai") => ai_switch.refresh(None),
         Some("clipboard") => clip_switch.reload(),
         Some("mixer") => mix_switch.reload(),
         Some("tools") => {

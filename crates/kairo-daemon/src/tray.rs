@@ -3,11 +3,12 @@
 use crate::dbus_api::spawn_ui_process;
 use crate::state::DaemonState;
 use crate::tray_icons::{MenuIcon, menu_icon_png};
+use kairo_core::ai_usage::{format_plan_limits, format_tokens, format_usd};
 use kairo_core::clipboard::ClipboardEntry;
 use kairo_core::config::{KairoConfig, NetUnit, TempUnit, TopBarMode, TopBarWidget};
 use kairo_core::metrics::{
-    TelemetrySnapshot, format_bytes, format_pct_fixed, format_rate, format_rate_compact,
-    format_temp, format_temp_fixed,
+    TelemetrySnapshot, TopBarItem, format_bytes, format_pct_fixed, format_rate,
+    format_rate_compact, format_temp, format_temp_fixed,
 };
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use ksni::{Handle, Icon, Status, ToolTip, Tray, TrayMethods};
@@ -31,6 +32,8 @@ const SVG_MIC: &str = include_str!("../../../assets/icons/status/kairo-mic-symbo
 const SVG_MIC_MUTED: &str =
     include_str!("../../../assets/icons/status/kairo-mic-muted-symbolic.svg");
 const SVG_CLIP: &str = include_str!("../../../assets/icons/status/kairo-clipboard-symbolic.svg");
+const SVG_AI: &str = include_str!("../../../assets/icons/status/kairo-ai-symbolic.svg");
+const SVG_AI_LIMIT: &str = include_str!("../../../assets/icons/status/kairo-ai-limit-symbolic.svg");
 const SVG_HUB: &str =
     include_str!("../../../assets/icons/io.github.abushyedhemel.Kairo-symbolic.svg");
 
@@ -46,6 +49,8 @@ pub enum TraySlot {
     KeepAwake,
     MicMute,
     Clipboard,
+    AiUsage,
+    AiLimits,
     HubFallback,
 }
 
@@ -62,6 +67,8 @@ impl TraySlot {
             TopBarWidget::KeepAwake => TraySlot::KeepAwake,
             TopBarWidget::MicMute => TraySlot::MicMute,
             TopBarWidget::Clipboard => TraySlot::Clipboard,
+            TopBarWidget::AiUsage => TraySlot::AiUsage,
+            TopBarWidget::AiLimits => TraySlot::AiLimits,
         }
     }
 
@@ -77,6 +84,8 @@ impl TraySlot {
             TraySlot::KeepAwake => Some(TopBarWidget::KeepAwake),
             TraySlot::MicMute => Some(TopBarWidget::MicMute),
             TraySlot::Clipboard => Some(TopBarWidget::Clipboard),
+            TraySlot::AiUsage => Some(TopBarWidget::AiUsage),
+            TraySlot::AiLimits => Some(TopBarWidget::AiLimits),
             TraySlot::HubFallback => None,
         }
     }
@@ -93,6 +102,8 @@ impl TraySlot {
             TraySlot::KeepAwake => "keep-awake",
             TraySlot::MicMute => "mic-mute",
             TraySlot::Clipboard => "clipboard",
+            TraySlot::AiUsage => "ai-usage",
+            TraySlot::AiLimits => "ai-limits",
             TraySlot::HubFallback => "hub",
         }
     }
@@ -108,6 +119,7 @@ impl TraySlot {
             TraySlot::Battery | TraySlot::KeepAwake => "energy",
             TraySlot::MicMute => "mixer",
             TraySlot::Clipboard => "clipboard",
+            TraySlot::AiUsage | TraySlot::AiLimits => "ai",
             TraySlot::HubFallback => "topbar",
         }
     }
@@ -124,6 +136,7 @@ impl TraySlot {
             TraySlot::KeepAwake => MenuIcon::KeepAwake(ka_active),
             TraySlot::MicMute => MenuIcon::Mic(mic_muted),
             TraySlot::Clipboard => MenuIcon::Clipboard,
+            TraySlot::AiUsage | TraySlot::AiLimits => MenuIcon::Ai,
             TraySlot::HubFallback => MenuIcon::Hub,
         }
     }
@@ -140,6 +153,8 @@ impl TraySlot {
             TraySlot::KeepAwake => "Kairo Keep Awake",
             TraySlot::MicMute => "Kairo Microphone",
             TraySlot::Clipboard => "Kairo Clipboard",
+            TraySlot::AiUsage => "Kairo AI Usage",
+            TraySlot::AiLimits => "Kairo AI Plan Limits",
             TraySlot::HubFallback => "Kairo Control Center",
         }
     }
@@ -639,6 +654,49 @@ impl KairoItemTray {
                     tab,
                 ));
             }
+            TraySlot::AiUsage => {
+                if let Some(ref ai) = snap.ai_usage {
+                    out.push(open_tab_item(
+                        format!(
+                            "AI today: {} · {} tokens",
+                            format_usd(ai.today_cost_usd),
+                            format_tokens(ai.today_tokens)
+                        ),
+                        MenuIcon::Ai,
+                        tab,
+                    ));
+                    let status = if ai.active {
+                        "Claude Code active now"
+                    } else {
+                        "Claude Code idle"
+                    };
+                    out.push(open_tab_item(
+                        format!(
+                            "Last 7 days: {} · {status}",
+                            format_usd(ai.last_7_days_cost_usd)
+                        ),
+                        MenuIcon::Ai,
+                        tab,
+                    ));
+                }
+            }
+            TraySlot::AiLimits => {
+                if let Some(ref ai) = snap.ai_usage {
+                    let pct = |v: Option<f64>| {
+                        v.map_or("unknown".to_string(), |p| format!("{p:.0}% used"))
+                    };
+                    out.push(open_tab_item(
+                        format!("5-hour limit: {}", pct(ai.five_hour_pct)),
+                        MenuIcon::Ai,
+                        tab,
+                    ));
+                    out.push(open_tab_item(
+                        format!("Weekly limit: {}", pct(ai.seven_day_pct)),
+                        MenuIcon::Ai,
+                        tab,
+                    ));
+                }
+            }
             TraySlot::Clipboard => {
                 let priv_tag = if self.render.bar.clipboard_private {
                     " · Private Mode"
@@ -801,6 +859,18 @@ impl KairoItemTray {
                 format!("Battery: {:.0}% ({})", b.capacity_pct, b.status),
                 MenuIcon::Battery,
                 "energy",
+            ));
+        }
+        if !matches!(self.slot, TraySlot::AiUsage | TraySlot::AiLimits)
+            && let Some(ref ai) = snap.ai_usage
+        {
+            let limits = format_plan_limits(ai.five_hour_pct, ai.seven_day_pct)
+                .map(|l| format!(" · {l}"))
+                .unwrap_or_default();
+            out.push(open_tab_item(
+                format!("AI today: {}{limits}", format_usd(ai.today_cost_usd)),
+                MenuIcon::Ai,
+                "ai",
             ));
         }
 
@@ -1026,6 +1096,11 @@ fn compute_any_widget_active(
         TopBarWidget::Clipboard => {
             cfg.is_enabled(kairo_core::features::KairoFeature::ClipboardHistory)
         }
+        TopBarWidget::AiUsage => snap.ai_usage.is_some(),
+        TopBarWidget::AiLimits => snap
+            .ai_usage
+            .as_ref()
+            .is_some_and(|a| a.five_hour_pct.is_some() || a.seven_day_pct.is_some()),
     })
 }
 
@@ -1041,7 +1116,66 @@ fn compute_slot_bar(
         TopBarMode::TrayOnly => false,
         TopBarMode::Auto => gnome_extension_active,
     };
+    slot_bar(slot, cfg, snap, suppress_tray_widgets, any_widget_active)
+}
 
+/// The visible top-bar items in config order, formatted as the tray would show them.
+/// Sent in every snapshot so the GNOME extension can draw items it does not know.
+pub fn top_bar_items(cfg: &KairoConfig, snap: &TelemetrySnapshot) -> Vec<TopBarItem> {
+    let icon_dir = bundled_status_dir();
+    cfg.top_bar
+        .widgets
+        .iter()
+        .filter_map(|&w| {
+            let slot = TraySlot::from_widget(w);
+            let (bar, tooltip) = slot_bar(slot, cfg, snap, false, true);
+            if !bar.active {
+                return None;
+            }
+            Some(TopBarItem {
+                id: w.id().to_string(),
+                icon_path: icon_dir
+                    .join(format!("{}.svg", bar.icon_name))
+                    .display()
+                    .to_string(),
+                icon: bar.icon_name,
+                text: bar.label.trim().to_string(),
+                tooltip,
+                tab: slot.default_tab().to_string(),
+                style: item_style(w, snap).to_string(),
+            })
+        })
+        .collect()
+}
+
+fn item_style(w: TopBarWidget, snap: &TelemetrySnapshot) -> &'static str {
+    match w {
+        TopBarWidget::KeepAwake if snap.keep_awake.active => "active",
+        TopBarWidget::MicMute if snap.mic_muted == Some(true) => "alert",
+        TopBarWidget::Clipboard if snap.clipboard_private => "private",
+        TopBarWidget::AiUsage if snap.ai_usage.as_ref().is_some_and(|a| a.active) => "ai",
+        TopBarWidget::AiLimits => match snap.ai_usage.as_ref() {
+            Some(a)
+                if a.five_hour_pct
+                    .unwrap_or(0.0)
+                    .max(a.seven_day_pct.unwrap_or(0.0))
+                    >= 90.0 =>
+            {
+                "alert"
+            }
+            _ => "ai",
+        },
+        _ => "",
+    }
+}
+
+fn slot_bar(
+    slot: TraySlot,
+    cfg: &KairoConfig,
+    snap: &TelemetrySnapshot,
+    suppress_tray_widgets: bool,
+    any_widget_active: bool,
+) -> (TrayBarKey, String) {
     let has = |w: TopBarWidget| cfg.top_bar.widgets.contains(&w);
     let order_idx = slot
         .to_widget()
@@ -1220,17 +1354,43 @@ fn compute_slot_bar(
                     );
                 }
             }
+            TraySlot::AiUsage => {
+                if has(TopBarWidget::AiUsage)
+                    && let Some(ref ai) = snap.ai_usage
+                {
+                    active = true;
+                    icon_name = "kairo-ai-symbolic".to_string();
+                    label = format_usd(ai.today_cost_usd);
+                    guide = "$00.00".to_string();
+                    tooltip = format!(
+                        "AI usage today: {} · {} tokens · {} requests (estimated at API prices)",
+                        format_usd(ai.today_cost_usd),
+                        format_tokens(ai.today_tokens),
+                        ai.today_requests
+                    );
+                }
+            }
+            TraySlot::AiLimits => {
+                if has(TopBarWidget::AiLimits)
+                    && let Some(ref ai) = snap.ai_usage
+                    && let Some(text) = format_plan_limits(ai.five_hour_pct, ai.seven_day_pct)
+                {
+                    active = true;
+                    icon_name = "kairo-ai-limit-symbolic".to_string();
+                    label = text;
+                    guide = "5h 100% · Wk 100%".to_string();
+                    tooltip = "Claude plan limits used: rolling 5-hour window and weekly (from the Claude desktop app)".to_string();
+                }
+            }
             TraySlot::HubFallback => {
                 active = !any_widget_active;
                 icon_name = "io.github.abushyedhemel.Kairo-symbolic".to_string();
                 tooltip = snap.top_bar_summary.clone();
             }
         }
-    } else if slot == TraySlot::HubFallback {
-        active = true;
-        icon_name = "io.github.abushyedhemel.Kairo-symbolic".to_string();
-        tooltip = snap.top_bar_summary.clone();
     }
+    // With the GNOME extension drawing the top bar, every tray item stays hidden,
+    // including the Control Center fallback: the extension has its own menu.
 
     (
         TrayBarKey {
@@ -1271,12 +1431,21 @@ pub fn compute_slot_render(
     }
 }
 
-fn ensure_bundled_icon_theme() -> String {
-    let base = dirs::data_local_dir()
+fn bundled_icon_base() -> PathBuf {
+    dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("kairo/icon-theme");
+        .join("kairo/icon-theme")
+}
+
+/// Where the daemon writes its status icons (one SVG per icon name).
+fn bundled_status_dir() -> PathBuf {
+    bundled_icon_base().join("hicolor/scalable/status")
+}
+
+fn ensure_bundled_icon_theme() -> String {
+    let base = bundled_icon_base();
     let hicolor = base.join("hicolor");
-    let status_dir = hicolor.join("scalable/status");
+    let status_dir = bundled_status_dir();
     let _ = fs::create_dir_all(&status_dir);
     let _ = fs::write(hicolor.join("index.theme"), ICON_INDEX_THEME);
 
@@ -1292,6 +1461,8 @@ fn ensure_bundled_icon_theme() -> String {
         ("kairo-mic-symbolic.svg", SVG_MIC),
         ("kairo-mic-muted-symbolic.svg", SVG_MIC_MUTED),
         ("kairo-clipboard-symbolic.svg", SVG_CLIP),
+        ("kairo-ai-symbolic.svg", SVG_AI),
+        ("kairo-ai-limit-symbolic.svg", SVG_AI_LIMIT),
         ("io.github.abushyedhemel.Kairo-symbolic.svg", SVG_HUB),
     ];
     for (name, svg) in files {
