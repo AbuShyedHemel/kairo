@@ -87,6 +87,32 @@ const COLORS = {
     crit: [0.97, 0.44, 0.44],
 };
 
+/**
+ * Items drawn as two compact rows beside one icon. The values for each row come
+ * from `rows(snap, config)` as [{ text, level }] where level is '', 'warn' or 'crit'.
+ */
+const STACKED = {
+    'ai-limits': {
+        tags: [['5h', ''], ['Wk', '']],
+        rows: (snap) => [snap.ai_usage?.five_hour_pct, snap.ai_usage?.seven_day_pct].map((pct) => ({
+            text: pct == null ? null : `${Math.round(pct)}%`,
+            level: pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : '',
+        })),
+    },
+    // Download and upload share one item when both are on: download on top.
+    'network': {
+        tags: [['↓', 'kairo-pill-stack-tag-down'], ['↑', 'kairo-pill-stack-tag-up']],
+        valueClass: 'kairo-pill-stack-rate',
+        rows: (snap, cfg) => {
+            const unit = cfg?.monitor?.network_unit ?? 'bytes-per-sec';
+            return [snap.network?.rx_bytes_per_sec, snap.network?.tx_bytes_per_sec].map((v) => ({
+                text: v == null ? null : formatRateCompact(v, unit),
+                level: '',
+            }));
+        },
+    },
+};
+
 const TABS = [
     ['system', 'System'],
     ['ai', 'AI'],
@@ -322,16 +348,21 @@ class KairoPanelIndicator extends PanelMenu.Button {
         let label = null;
         let lines = null;
         if (withLabel === 'stacked') {
-            // Two small rows beside the icon: current session on top, weekly below.
+            // Two small rows beside the icon (see STACKED).
+            const spec = STACKED[key];
             const stack = new St.BoxLayout({
                 vertical: true,
                 y_align: Clutter.ActorAlign.CENTER,
                 style_class: 'kairo-pill-stack',
             });
-            lines = ['5h', 'Wk'].map((tag) => {
+            lines = spec.tags.map(([tag, tagClass]) => {
                 const row = new St.BoxLayout({ style_class: 'kairo-pill-stack-row' });
-                row.add_child(new St.Label({ text: tag, style_class: 'kairo-pill-stack-tag' }));
-                const value = new St.Label({ text: '–', x_expand: true, style_class: 'kairo-pill-stack-value' });
+                row.add_child(new St.Label({ text: tag, style_class: `kairo-pill-stack-tag ${tagClass}`.trim() }));
+                const value = new St.Label({
+                    text: '–',
+                    x_expand: true,
+                    style_class: `kairo-pill-stack-value ${spec.valueClass ?? ''}`.trim(),
+                });
                 row.add_child(value);
                 stack.add_child(row);
                 return { row, value };
@@ -380,14 +411,21 @@ class KairoPanelIndicator extends PanelMenu.Button {
             ['clipboard', [true, 'kairo-clipboard-symbolic', null]],
             ['ai-usage', [Boolean(snap.ai_usage), 'kairo-ai-symbolic', () => formatUsd(snap.ai_usage.today_cost_usd)]],
             ['ai-limits', [hasLimits(snap.ai_usage), 'kairo-ai-limit-symbolic', () => formatLimits(snap.ai_usage.five_hour_pct, snap.ai_usage.seven_day_pct)]],
+            ['network', [Boolean(snap.network), 'kairo-net-symbolic', null]],
         ]);
         // Anything else is drawn exactly as the daemon describes it, so items added
         // to Kairo later show up without reloading this extension.
         const daemonItems = new Map((snap.top_bar_items ?? []).map((it) => [it.id, it]));
 
-        const wantedOrder = widgets.filter((w) =>
+        let wantedOrder = widgets.filter((w) =>
             known.has(w) ? known.get(w)[0] : daemonItems.has(w)
         );
+        // With both speeds on, show them as one two-row item where the first was.
+        if (wantedOrder.includes('network-down') && wantedOrder.includes('network-up')) {
+            wantedOrder = wantedOrder
+                .map((w) => (w === 'network-down' || w === 'network-up' ? 'network' : w))
+                .filter((w, i, all) => w !== 'network' || all.indexOf('network') === i);
+        }
         const currentOrder = Array.from(this._pills.keys());
         if (currentOrder.length !== wantedOrder.length || currentOrder.some((k, i) => k !== wantedOrder[i])) {
             this._box.destroy_all_children();
@@ -395,7 +433,7 @@ class KairoPanelIndicator extends PanelMenu.Button {
             for (const key of wantedOrder) {
                 if (known.has(key)) {
                     const [, iconName, labelFn] = known.get(key);
-                    const mode = key === 'ai-limits' ? 'stacked' : Boolean(labelFn);
+                    const mode = key in STACKED ? 'stacked' : Boolean(labelFn);
                     this._ensurePill(key, this._bundledIcon(iconName), mode);
                 } else {
                     const item = daemonItems.get(key);
@@ -420,15 +458,13 @@ class KairoPanelIndicator extends PanelMenu.Button {
                 pillObj.icon.gicon = this._bundledIcon(iconFile);
                 if (pillObj.label && labelFn) pillObj.label.set_text(labelFn());
                 if (pillObj.lines) {
-                    const ai = snap.ai_usage;
-                    [ai?.five_hour_pct, ai?.seven_day_pct].forEach((pct, i) => {
+                    STACKED[key].rows(snap, this._config).forEach(({ text, level }, i) => {
                         const { row, value } = pillObj.lines[i];
-                        row.visible = pct != null;
-                        value.set_text(pct == null ? '–' : `${Math.round(pct)}%`);
+                        row.visible = text != null;
+                        value.set_text(text ?? '–');
                         for (const cls of ['warn', 'crit'])
                             value.remove_style_class_name(`kairo-pill-stack-${cls}`);
-                        if (pct >= 90) value.add_style_class_name('kairo-pill-stack-crit');
-                        else if (pct >= 75) value.add_style_class_name('kairo-pill-stack-warn');
+                        if (level) value.add_style_class_name(`kairo-pill-stack-${level}`);
                     });
                 }
                 const ai = snap.ai_usage;

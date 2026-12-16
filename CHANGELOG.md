@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - UI reuses a single D-Bus proxy (no per-call property-cache/match setup), caches config, and skips re-rendering unchanged snapshots.
 - The AI Plan Limits top-bar item is now a compact two-row stack: the 5-hour session on top and the weekly limit below, each turning amber at 75% and red at 90%.
 - **Quit Kairo** at the bottom of the GNOME extension menu's Controls tab, backed by a new `Quit` D-Bus method. The daemon exits cleanly (systemd does not restart it) and starts again at the next login or when the Kairo app is opened.
+- With both Download and Upload shown in the GNOME top bar, they now share one compact item: a ⇅ icon with download on the top row and upload below, like the plan-limits item.
 
 ### Fixed
 - Two daemons running after login (one from the autostart entry, one from the systemd unit). A second copy now finds the bus name taken and exits.

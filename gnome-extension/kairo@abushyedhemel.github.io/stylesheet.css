@@ -49,6 +49,22 @@
     text-align: right;
 }
 
+/* Combined network item: fits "999 K" so the bar never shifts. */
+.kairo-pill-stack-rate {
+    min-width: 3.1em;
+    text-align: left;
+}
+
+.kairo-pill-stack-tag-down {
+    color: #38bdf8;
+    min-width: 0.8em;
+}
+
+.kairo-pill-stack-tag-up {
+    color: #f472b6;
+    min-width: 0.8em;
+}
+
 .kairo-pill-stack-warn {
     color: #fbbf24;
 }
