@@ -169,18 +169,10 @@ impl DaemonState {
         {
             if self.last_mic_probe.elapsed() >= Duration::from_secs(6) {
                 self.last_mic_probe = Instant::now();
-                if let Ok(st) = self.audio.query_state() {
-                    self.cached_mic_muted = Some(st.mic_muted);
-                    if let Some(def_sink) = st
-                        .sinks
-                        .iter()
-                        .find(|s| s.is_default)
-                        .or_else(|| st.sinks.first())
-                    {
-                        self.cached_audio_volume_pct =
-                            Some((def_sink.volume * 100.0).round().max(0.0) as u32);
-                        self.cached_audio_muted = Some(def_sink.muted);
-                    }
+                if let Some((vol, sink_muted, mic_muted)) = self.audio.probe_defaults() {
+                    self.cached_mic_muted = Some(mic_muted);
+                    self.cached_audio_volume_pct = Some((vol * 100.0).round().max(0.0) as u32);
+                    self.cached_audio_muted = Some(sink_muted);
                 }
             }
         } else {
@@ -599,41 +591,53 @@ pub fn build_top_bar_summary(cfg: &KairoConfig, snap: &TelemetrySnapshot) -> Str
     }
 }
 
-pub fn write_system_clipboard(text: &str) {
+/// Wait on a detached child in the background so it never lingers as a zombie
+/// (`<defunct>`) under the long-running daemon.
+pub fn reap_in_background(mut child: std::process::Child) {
+    let _ = std::thread::Builder::new()
+        .name("kairo-reaper".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
+fn pipe_to_command(bin: &str, args: &[&str], text: &str) -> bool {
     use std::io::Write;
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && let Ok(mut child) = Command::new("wl-copy")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-    {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        return;
-    }
-    if let Ok(mut child) = Command::new("xclip")
-        .args(["-selection", "clipboard"])
+    let Ok(mut child) = Command::new(bin)
+        .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        && let Some(mut stdin) = child.stdin.take()
-    {
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(text.as_bytes());
+        // stdin drops here so the tool sees EOF.
     }
+    reap_in_background(child);
+    true
+}
+
+pub fn write_system_clipboard(text: &str) {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && pipe_to_command("wl-copy", &[], text) {
+        return;
+    }
+    pipe_to_command("xclip", &["-selection", "clipboard"], text);
 }
 
 fn write_system_clipboard_png(path: &str) {
     if std::env::var_os("WAYLAND_DISPLAY").is_some()
         && let Ok(file) = std::fs::File::open(path)
-    {
-        let _ = Command::new("wl-copy")
+        && let Ok(child) = Command::new("wl-copy")
             .args(["--type", "image/png"])
             .stdin(file)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn();
+            .spawn()
+    {
+        reap_in_background(child);
     }
 }

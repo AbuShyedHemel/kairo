@@ -206,30 +206,50 @@ fn run_with_timeout(bin: &str, args: &[&str]) -> Option<String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = std::time::Instant::now() + Duration::from_millis(600);
+    // Drain stdout on a helper thread *while* the child runs: reading only after
+    // exit deadlocks once the clipboard exceeds the 64 KiB pipe buffer, which made
+    // large copies time out and silently vanish from history.
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            let _ = tx.send(buf);
+        });
+    let deadline = std::time::Instant::now() + Duration::from_millis(1500);
     loop {
         if let Ok(Some(status)) = child.try_wait() {
+            let buf = rx
+                .recv_timeout(Duration::from_millis(250))
+                .unwrap_or_default();
             if !status.success() {
                 return None;
             }
-            let mut buf = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = out.read_to_string(&mut buf);
-            }
-            return Some(buf);
+            return Some(String::from_utf8_lossy(&buf).into_owned());
         }
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
             return None;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(15));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_output_larger_than_pipe_buffer() {
+        // 300 KB is far beyond the 64 KiB pipe buffer that used to deadlock capture.
+        let out = run_with_timeout("sh", &["-c", "head -c 300000 /dev/zero | tr '\\0' a"])
+            .expect("large output should be captured");
+        assert_eq!(out.len(), 300_000);
+        assert!(run_with_timeout("sh", &["-c", "exit 1"]).is_none());
+    }
 
     #[test]
     fn parses_wayland_registry_global_interface_name() {

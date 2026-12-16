@@ -1,37 +1,219 @@
-.kairo-card {
-    background-color: alpha(@window_fg_color, 0.045);
-    border: 1px solid alpha(@window_fg_color, 0.09);
-    border-radius: 14px;
-    padding: 14px;
+/* Kairo — panel styling layered on top of Libadwaita.
+ * Uses only Adwaita named colors + alpha() so it follows light/dark and accent
+ * changes automatically. Semantic tints: ok / warn / crit / neutral.
+ */
+
+@define-color kairo_blue #3584e4;
+@define-color kairo_green #2ec27e;
+@define-color kairo_orange #e66100;
+@define-color kairo_teal #1fa5c4;
+@define-color kairo_purple #a261d6;
+@define-color kairo_yellow #c88800;
+/* Adwaita palette mid-tones: readable on both light and dark cards. */
+@define-color kairo_ok #2ec27e;
+@define-color kairo_warn #e5a50a;
+@define-color kairo_crit #e62d42;
+
+/* ── Sidebar ───────────────────────────────────────────────────────────── */
+
+.kairo-sidebar-section {
+    font-size: 0.78em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: alpha(@window_fg_color, 0.55);
+    margin: 14px 14px 4px 14px;
 }
 
-.kairo-metric-big {
-    font-size: 24px;
+.navigation-sidebar > row {
+    min-height: 36px;
+}
+
+.kairo-status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: @kairo_ok;
+    box-shadow: 0 0 0 3px alpha(@kairo_ok, 0.18);
+}
+
+.kairo-status-dot.offline {
+    background-color: @kairo_crit;
+    box-shadow: 0 0 0 3px alpha(@kairo_crit, 0.18);
+}
+
+/* ── Cards ─────────────────────────────────────────────────────────────── */
+
+.kairo-card {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(@window_fg_color, 0.07);
+    border-radius: 14px;
+    padding: 16px 18px 18px 18px;
+    box-shadow: 0 1px 2px alpha(black, 0.06);
+}
+
+.kairo-card-title {
     font-weight: 700;
-    font-variant-numeric: tabular-nums;
+    font-size: 1.0em;
+}
+
+.kairo-chip {
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 9px;
+}
+
+.kairo-chip.accent-blue   { background-color: alpha(@kairo_blue, 0.15);   color: @kairo_blue; }
+.kairo-chip.accent-green  { background-color: alpha(@kairo_green, 0.15);  color: @kairo_green; }
+.kairo-chip.accent-orange { background-color: alpha(@kairo_orange, 0.15); color: @kairo_orange; }
+.kairo-chip.accent-teal   { background-color: alpha(@kairo_teal, 0.17);   color: @kairo_teal; }
+.kairo-chip.accent-purple { background-color: alpha(@kairo_purple, 0.15); color: @kairo_purple; }
+.kairo-chip.accent-yellow { background-color: alpha(@kairo_yellow, 0.16); color: @kairo_yellow; }
+
+/* ── Status pills ──────────────────────────────────────────────────────── */
+
+.kairo-pill {
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 0.8em;
+    font-weight: 600;
+    background-color: alpha(@window_fg_color, 0.07);
+    color: alpha(@window_fg_color, 0.75);
+}
+
+.kairo-pill.ok   { background-color: alpha(@kairo_ok, 0.14);   color: @kairo_ok; }
+.kairo-pill.warn { background-color: alpha(@kairo_warn, 0.16); color: @kairo_warn; }
+.kairo-pill.crit { background-color: alpha(@kairo_crit, 0.14); color: @kairo_crit; }
+
+/* ── Figures ───────────────────────────────────────────────────────────── */
+
+.kairo-value {
+    font-size: 2.15em;
+    font-weight: 800;
+    font-feature-settings: "tnum";
+    letter-spacing: -0.02em;
+}
+
+.kairo-value.warn { color: @kairo_warn; }
+.kairo-value.crit { color: @kairo_crit; }
+
+.kairo-unit {
+    font-size: 1.05em;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.kairo-stat-key {
+    font-size: 0.8em;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.55);
+}
+
+.kairo-stat-value {
+    font-size: 0.93em;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
+.kairo-stat-value.warn, .kairo-cell.warn { color: @kairo_warn; }
+.kairo-stat-value.crit, .kairo-cell.crit { color: @kairo_crit; }
+
+.kairo-strong {
+    font-weight: 700;
+}
+
+.kairo-legend.rx { color: @kairo_teal; }
+.kairo-legend.tx { color: @kairo_purple; }
+
+/* ── Meters ────────────────────────────────────────────────────────────── */
+
+levelbar.kairo-meter trough {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.09);
+    border: none;
+    padding: 0;
+}
+
+levelbar.kairo-meter block {
+    min-height: 6px;
+    border-radius: 999px;
+    border: none;
+}
+
+levelbar.kairo-meter block.empty {
+    background-color: transparent;
+}
+
+levelbar.kairo-meter block.filled         { background-color: @accent_bg_color; }
+levelbar.kairo-meter.ok block.filled      { background-color: @kairo_ok; }
+levelbar.kairo-meter.warn block.filled    { background-color: @kairo_warn; }
+levelbar.kairo-meter.crit block.filled    { background-color: @kairo_crit; }
+levelbar.kairo-meter.neutral block.filled { background-color: alpha(@window_fg_color, 0.35); }
+
+/* ── Lists & tables ────────────────────────────────────────────────────── */
+
+.kairo-list-row {
+    padding: 5px 0;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.06);
+}
+
+.kairo-list-row:last-child {
+    border-bottom: none;
+}
+
+.kairo-row-label {
+    font-size: 0.93em;
+    color: alpha(@window_fg_color, 0.85);
+}
+
+.kairo-table > label.kairo-cell {
+    padding: 5px 0;
+}
+
+.kairo-row-action {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+}
+
+.kairo-tag {
+    font-size: 0.75em;
+    font-weight: 700;
+    border-radius: 6px;
+    padding: 1px 7px;
+    background-color: alpha(@kairo_teal, 0.14);
+    color: @kairo_teal;
+}
+
+/* ── Legacy classes still used by other tabs ───────────────────────────── */
+
+.kairo-metric-big {
+    font-size: 2.0em;
+    font-weight: 800;
+    font-feature-settings: "tnum";
 }
 
 .kairo-mono {
-    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
 }
 
 .kairo-badge {
     border-radius: 999px;
-    padding: 2px 8px;
-    font-size: 11px;
+    padding: 2px 10px;
+    font-size: 0.8em;
     font-weight: 600;
-    background-color: alpha(#38bdf8, 0.16);
-    color: #38bdf8;
+    background-color: alpha(@kairo_blue, 0.14);
+    color: @kairo_blue;
 }
 
 .kairo-badge-ok {
-    background-color: alpha(#34d399, 0.16);
-    color: #10b981;
+    background-color: alpha(@kairo_ok, 0.14);
+    color: @kairo_ok;
 }
 
 .kairo-badge-warn {
-    background-color: alpha(#f87171, 0.16);
-    color: #ef4444;
+    background-color: alpha(@kairo_crit, 0.14);
+    color: @kairo_crit;
 }
 
 .kairo-swatch {
@@ -44,5 +226,6 @@
 .kairo-scratchpad {
     font-family: monospace;
     font-size: 13px;
-    padding: 8px;
+    padding: 10px;
+    border-radius: 10px;
 }

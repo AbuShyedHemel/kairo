@@ -49,6 +49,29 @@ impl LinuxAudioBackend {
             .and_then(|r| r.split(',').next())
             .and_then(|num| num.trim().parse::<u32>().ok())
     }
+
+    /// Cheap two-process probe of the default sink volume/mute and default source mute.
+    /// Used by the daemon's periodic tick instead of a full `pw-dump` + per-node `wpctl`
+    /// sweep (which spawned 10–20 processes every probe).
+    pub fn probe_defaults(&self) -> Option<(f32, bool, bool)> {
+        let sink = Command::new("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_wpctl_get_volume(&String::from_utf8_lossy(&o.stdout)));
+        let source_muted = Command::new("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_wpctl_get_volume(&String::from_utf8_lossy(&o.stdout)).1);
+        if sink.is_none() && source_muted.is_none() {
+            return None;
+        }
+        let (vol, sink_muted) = sink.unwrap_or((0.0, false));
+        Some((vol, sink_muted, source_muted.unwrap_or(false)))
+    }
 }
 
 impl AudioBackend for LinuxAudioBackend {
@@ -65,20 +88,35 @@ impl AudioBackend for LinuxAudioBackend {
 
         let mut state = parse_pw_dump_nodes(&nodes, default_sink, default_source);
 
+        // Query every node's volume concurrently: `wpctl` is the source of truth
+        // (pw-dump Props disagree with it for hardware-routed sinks), but running the
+        // probes in parallel keeps the Mixer tab responsive with many streams.
+        let ids: Vec<u32> = state
+            .sinks
+            .iter()
+            .map(|d| d.id)
+            .chain(state.sources.iter().map(|d| d.id))
+            .chain(state.streams.iter().map(|s| s.id))
+            .collect();
+        let results: Vec<(f32, bool)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = ids
+                .iter()
+                .map(|id| scope.spawn(move || Self::wpctl_volume_and_mute(&id.to_string())))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or((1.0, false)))
+                .collect()
+        });
+        let mut it = results.into_iter();
         for sink in &mut state.sinks {
-            let (vol, muted) = Self::wpctl_volume_and_mute(&sink.id.to_string());
-            sink.volume = vol;
-            sink.muted = muted;
+            (sink.volume, sink.muted) = it.next().unwrap_or((1.0, false));
         }
         for src in &mut state.sources {
-            let (vol, muted) = Self::wpctl_volume_and_mute(&src.id.to_string());
-            src.volume = vol;
-            src.muted = muted;
+            (src.volume, src.muted) = it.next().unwrap_or((1.0, false));
         }
         for stream in &mut state.streams {
-            let (vol, muted) = Self::wpctl_volume_and_mute(&stream.id.to_string());
-            stream.volume = vol;
-            stream.muted = muted;
+            (stream.volume, stream.muted) = it.next().unwrap_or((1.0, false));
         }
         state.mic_muted = !state.sources.is_empty() && state.sources.iter().all(|s| s.muted);
         Ok(state)

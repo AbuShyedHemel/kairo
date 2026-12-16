@@ -4,6 +4,23 @@ All notable changes to **Kairo** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Redesigned control panel: grouped sidebar navigation (no more truncated tabs), page titles with subtitles, width-clamped content, and a live daemon status indicator.
+- New System page: tinted metric cards with status pills, gradient charts, per-core meters, dual-series download/upload chart, threshold-coloured temperatures, storage meters, a power card, and auto-refreshing process and port tables.
+- Daemon audio probe now queries only the default sink/source (2 `wpctl` calls) instead of a full `pw-dump` + per-node sweep every 6 s; the Mixer queries nodes in parallel.
+- Disk (`statvfs`) and battery sysfs sampling are throttled to 10 s / 5 s; `/proc` reads reuse one scratch buffer.
+- UI reuses a single D-Bus proxy (no per-call property-cache/match setup), caches config, and skips re-rendering unchanged snapshots.
+
+### Fixed
+- Zombie (`<defunct>`) processes accumulating under the daemon after opening panels or copying to the clipboard.
+- Clipboard capture silently dropping copies larger than 64 KiB (pipe-buffer deadlock).
+- CPU frequency reported from `cpu0` only; now averaged across all cores (with `/proc/cpuinfo` fallback).
+- Unreadable batteries reported as "0%"; battery level now falls back to energy/charge ratios and is hidden when unknown. Time-left also works on charge-reporting batteries.
+- Process list showing 0.0% CPU for every process on first open; truncated 15-char process names are expanded from `cmdline`.
+- `/proc/mounts` octal escapes other than `\040` and duplicate bind-mount/subvolume rows in storage.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
