@@ -16,6 +16,7 @@ pub enum MenuIcon {
     KeepAwake(bool),
     Mic(bool),
     Clipboard,
+    Ai,
     Audio,
     Brightness,
     Tools,
@@ -39,6 +40,7 @@ pub fn menu_icon_png(kind: MenuIcon) -> Vec<u8> {
     static MIC_LIVE: OnceLock<Vec<u8>> = OnceLock::new();
     static MIC_MUTE: OnceLock<Vec<u8>> = OnceLock::new();
     static CLIP: OnceLock<Vec<u8>> = OnceLock::new();
+    static AI: OnceLock<Vec<u8>> = OnceLock::new();
     static AUDIO: OnceLock<Vec<u8>> = OnceLock::new();
     static BRIGHT: OnceLock<Vec<u8>> = OnceLock::new();
     static TOOLS: OnceLock<Vec<u8>> = OnceLock::new();
@@ -60,6 +62,7 @@ pub fn menu_icon_png(kind: MenuIcon) -> Vec<u8> {
         MenuIcon::Mic(true) => MIC_MUTE.get_or_init(|| render_png(kind)).clone(),
         MenuIcon::Mic(false) => MIC_LIVE.get_or_init(|| render_png(kind)).clone(),
         MenuIcon::Clipboard => CLIP.get_or_init(|| render_png(kind)).clone(),
+        MenuIcon::Ai => AI.get_or_init(|| render_png(kind)).clone(),
         MenuIcon::Audio => AUDIO.get_or_init(|| render_png(kind)).clone(),
         MenuIcon::Brightness => BRIGHT.get_or_init(|| render_png(kind)).clone(),
         MenuIcon::Tools => TOOLS.get_or_init(|| render_png(kind)).clone(),
@@ -293,6 +296,17 @@ fn render_png(kind: MenuIcon) -> Vec<u8> {
             c.draw_line(8.0, 14.5, 15.5, 14.5, 2.0, FG);
             c.draw_line(8.0, 18.0, 13.0, 18.0, 2.0, FG);
         }
+        MenuIcon::Ai => {
+            const ACCENT_VIOLET: [u8; 3] = [192, 132, 252];
+            // Four-point sparkle: long cross with a bright core, plus a small companion.
+            c.draw_line(10.0, 2.5, 10.0, 19.5, 2.0, ACCENT_VIOLET);
+            c.draw_line(1.5, 11.0, 18.5, 11.0, 2.0, ACCENT_VIOLET);
+            c.draw_line(7.0, 8.0, 13.0, 14.0, 1.6, ACCENT_VIOLET);
+            c.draw_line(13.0, 8.0, 7.0, 14.0, 1.6, ACCENT_VIOLET);
+            c.fill_circle(10.0, 11.0, 2.6, FG);
+            c.draw_line(19.0, 15.5, 19.0, 22.0, 1.6, FG);
+            c.draw_line(15.8, 18.8, 22.2, 18.8, 1.6, FG);
+        }
         MenuIcon::Audio => {
             c.fill_rect(4.0, 9.0, 8.5, 15.0, FG);
             c.draw_line(8.0, 9.0, 13.0, 5.0, 2.4, FG);
@@ -444,6 +458,7 @@ mod tests {
             MenuIcon::Mic(true),
             MenuIcon::Mic(false),
             MenuIcon::Clipboard,
+            MenuIcon::Ai,
             MenuIcon::Audio,
             MenuIcon::Brightness,
             MenuIcon::Tools,

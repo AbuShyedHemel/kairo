@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use chrono::Utc;
+use kairo_core::ai_usage::{format_plan_limits, format_usd};
 use kairo_core::clipboard::ClipboardStore;
 use kairo_core::config::{KairoConfig, TopBarWidget};
 use kairo_core::features::{FeaturePreset, KairoFeature, preset_feature_map};
@@ -48,6 +49,7 @@ pub struct DaemonState {
     pub last_mic_probe: Instant,
     pub last_display_probe: Instant,
     pub extension_clipboard_active: bool,
+    pub ai_usage: crate::ai_usage_worker::AiUsageWorker,
 }
 
 impl DaemonState {
@@ -85,6 +87,7 @@ impl DaemonState {
             last_mic_probe: Instant::now() - Duration::from_secs(60),
             last_display_probe: Instant::now() - Duration::from_secs(60),
             extension_clipboard_active: false,
+            ai_usage: Default::default(),
         };
         st.snapshot.clipboard_count = clipboard_count;
         st.snapshot.clipboard_private = st.config.clipboard.private_mode;
@@ -209,8 +212,18 @@ impl DaemonState {
             0
         };
 
+        let ai_enabled = self.config.is_enabled(KairoFeature::AiUsage);
+        self.ai_usage
+            .configure(ai_enabled, self.config.ai_usage.refresh_interval());
+        let now_ms = Utc::now().timestamp_millis();
+        let ai_usage = if ai_enabled {
+            self.ai_usage.latest().map(|s| s.brief(now_ms))
+        } else {
+            None
+        };
+
         let mut snap = TelemetrySnapshot {
-            timestamp_ms: Utc::now().timestamp_millis(),
+            timestamp_ms: now_ms,
             cpu,
             memory,
             thermals,
@@ -229,9 +242,12 @@ impl DaemonState {
             clipboard_count,
             clipboard_private: self.config.clipboard.private_mode,
             top_bar_summary: String::new(),
+            top_bar_items: Vec::new(),
+            ai_usage,
         };
 
         snap.top_bar_summary = build_top_bar_summary(&self.config, &snap);
+        snap.top_bar_items = crate::tray::top_bar_items(&self.config, &snap);
         self.evaluate_alerts(&snap);
         self.snapshot = snap.clone();
         snap
@@ -582,6 +598,18 @@ pub fn build_top_bar_summary(cfg: &KairoConfig, snap: &TelemetrySnapshot) -> Str
                 }
             }
             TopBarWidget::Clipboard => {}
+            TopBarWidget::AiUsage => {
+                if let Some(ref ai) = snap.ai_usage {
+                    parts.push(format!("AI {}", format_usd(ai.today_cost_usd)));
+                }
+            }
+            TopBarWidget::AiLimits => {
+                if let Some(ref ai) = snap.ai_usage
+                    && let Some(l) = format_plan_limits(ai.five_hour_pct, ai.seven_day_pct)
+                {
+                    parts.push(l);
+                }
+            }
         }
     }
     if parts.is_empty() {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod ai_usage_worker;
 mod clipboard_watcher;
 mod dbus_api;
 mod state;
@@ -53,15 +54,33 @@ async fn main() -> Result<()> {
     let gnome_ext = detect_gnome_extension_enabled();
 
     let tray_notify = Arc::new(tokio::sync::Notify::new());
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     let dbus_service = KairoDbusService {
         state: state.clone(),
         tray_notify: tray_notify.clone(),
+        shutdown_tx: shutdown_tx.clone(),
     };
     let conn = zbus::connection::Builder::session()?
-        .name("io.github.abushyedhemel.Kairo.Daemon")?
         .serve_at("/io/github/abushyedhemel/Kairo/Daemon", dbus_service)?
         .build()
         .await?;
+    // One daemon per session. Both the login autostart entry and the systemd
+    // unit may launch us; the default name flags would let a second copy take
+    // the name over while the first keeps running, so ask without replacing
+    // anyone and step aside if another Kairo already owns it.
+    let reply = conn
+        .request_name_with_flags(
+            "io.github.abushyedhemel.Kairo.Daemon",
+            zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+        )
+        .await?;
+    if !matches!(
+        reply,
+        zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner
+    ) {
+        tracing::info!("another kairo-daemon is already running; exiting");
+        return Ok(());
+    }
 
     // Perform two quick baseline reads before registering trays so every
     // top-bar indicator immediately renders its real-time status (no "..." / 0%).
@@ -75,7 +94,6 @@ async fn main() -> Result<()> {
         let _ = guard.tick_sample();
     }
 
-    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     let mut tray_cluster = TrayCluster::spawn_all(
         state.clone(),
         shutdown_tx.clone(),

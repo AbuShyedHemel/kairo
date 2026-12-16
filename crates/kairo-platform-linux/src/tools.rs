@@ -541,6 +541,21 @@ fn probe_capability(cap: SystemCapability) -> (bool, String) {
             )
         }
         SystemCapability::UserCacheWrite => (true, "Local ~/.local/share/kairo writable".into()),
+        SystemCapability::AiToolLogs => {
+            let found: Vec<String> = kairo_core::ai_usage::default_claude_roots()
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .map(|p| p.display().to_string())
+                .collect();
+            if found.is_empty() {
+                (
+                    false,
+                    "No Claude Code logs found (~/.claude/projects)".into(),
+                )
+            } else {
+                (true, format!("Claude Code logs: {}", found.join(", ")))
+            }
+        }
     }
 }
 

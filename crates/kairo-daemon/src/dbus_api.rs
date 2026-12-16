@@ -27,6 +27,8 @@ struct FeatureDto {
 pub struct KairoDbusService {
     pub state: Arc<Mutex<DaemonState>>,
     pub tray_notify: Arc<Notify>,
+    /// Stops the daemon cleanly (the same path as the tray's Quit item).
+    pub shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
 #[interface(name = "io.github.abushyedhemel.Kairo.Daemon")]
@@ -38,6 +40,24 @@ impl KairoDbusService {
     fn get_snapshot_json(&self) -> String {
         let guard = self.state.lock().unwrap();
         serde_json::to_string(&guard.snapshot).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Full AI usage summary, or `null` while the feature is off or the first scan runs.
+    fn get_ai_usage_json(&self) -> String {
+        let summary = {
+            let guard = self.state.lock().unwrap();
+            if !guard
+                .config
+                .is_enabled(kairo_core::features::KairoFeature::AiUsage)
+            {
+                return "null".to_string();
+            }
+            guard.ai_usage.latest_and_refresh()
+        };
+        match summary {
+            Some(s) => serde_json::to_string(&*s).unwrap_or_else(|_| "null".to_string()),
+            None => "null".to_string(),
+        }
     }
 
     fn get_config_json(&self) -> String {
@@ -246,6 +266,13 @@ impl KairoDbusService {
     fn set_default_source(&self, node_id: u32) -> bool {
         let guard = self.state.lock().unwrap();
         guard.audio.set_default_source(node_id).is_ok()
+    }
+
+    /// Quits the daemon. A clean exit, so systemd does not restart it; it starts
+    /// again at the next login or when the Kairo app is opened.
+    async fn quit(&self) -> bool {
+        tracing::info!("Quit requested over D-Bus");
+        self.shutdown_tx.send(true).is_ok()
     }
 
     async fn toggle_mic_mute(&self, #[zbus(signal_emitter)] ctxt: SignalEmitter<'_>) -> bool {

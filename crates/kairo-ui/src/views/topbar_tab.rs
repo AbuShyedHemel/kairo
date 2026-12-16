@@ -7,6 +7,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Image, Label, Orientation, ScrolledWindow, SpinButton, Switch,
 };
+use kairo_core::ai_usage::{format_plan_limits, format_tokens, format_usd};
 use kairo_core::config::{KairoConfig, NetUnit, TempUnit, TopBarMode, TopBarWidget};
 use kairo_core::metrics::{TelemetrySnapshot, format_bytes, format_rate, format_temp};
 use libadwaita as adw;
@@ -541,6 +542,16 @@ fn live_widget_chip_text(
                 format!("{} items", s.clipboard_count)
             }
         }
+        TopBarWidget::AiUsage => s
+            .ai_usage
+            .as_ref()
+            .map(|a| format_usd(a.today_cost_usd))
+            .unwrap_or_else(|| "Off".to_string()),
+        TopBarWidget::AiLimits => match s.ai_usage.as_ref() {
+            None => "Off".to_string(),
+            Some(a) => format_plan_limits(a.five_hour_pct, a.seven_day_pct)
+                .unwrap_or_else(|| "No data".to_string()),
+        },
     }
 }
 
@@ -635,5 +646,21 @@ fn live_widget_row_text(
                 format!("{} items", s.clipboard_count)
             }
         }
+        TopBarWidget::AiUsage => s
+            .ai_usage
+            .as_ref()
+            .map(|a| {
+                format!(
+                    "{} today · {} tokens",
+                    format_usd(a.today_cost_usd),
+                    format_tokens(a.today_tokens)
+                )
+            })
+            .unwrap_or_else(|| "Disabled".to_string()),
+        TopBarWidget::AiLimits => match s.ai_usage.as_ref() {
+            None => "Disabled".to_string(),
+            Some(a) => format_plan_limits(a.five_hour_pct, a.seven_day_pct)
+                .unwrap_or_else(|| "Needs the Claude desktop app".to_string()),
+        },
     }
 }

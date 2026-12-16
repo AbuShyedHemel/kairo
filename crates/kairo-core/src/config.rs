@@ -28,6 +28,8 @@ pub enum TopBarWidget {
     KeepAwake,
     MicMute,
     Clipboard,
+    AiUsage,
+    AiLimits,
 }
 
 impl TopBarWidget {
@@ -43,6 +45,8 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake,
             TopBarWidget::MicMute,
             TopBarWidget::Clipboard,
+            TopBarWidget::AiUsage,
+            TopBarWidget::AiLimits,
         ]
     }
 
@@ -58,6 +62,8 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => "keep-awake",
             TopBarWidget::MicMute => "mic-mute",
             TopBarWidget::Clipboard => "clipboard",
+            TopBarWidget::AiUsage => "ai-usage",
+            TopBarWidget::AiLimits => "ai-limits",
         }
     }
 
@@ -76,6 +82,7 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => KairoFeature::KeepAwake,
             TopBarWidget::MicMute => KairoFeature::MicMute,
             TopBarWidget::Clipboard => KairoFeature::ClipboardHistory,
+            TopBarWidget::AiUsage | TopBarWidget::AiLimits => KairoFeature::AiUsage,
         }
     }
 
@@ -91,6 +98,8 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => "Keep Awake Indicator",
             TopBarWidget::MicMute => "Mic Mute Indicator",
             TopBarWidget::Clipboard => "Clipboard Icon",
+            TopBarWidget::AiUsage => "AI Usage Cost",
+            TopBarWidget::AiLimits => "AI Plan Limits",
         }
     }
 
@@ -106,6 +115,8 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => "Coffee cup icon showing active Keep Awake timer",
             TopBarWidget::MicMute => "Microphone icon showing live mute state",
             TopBarWidget::Clipboard => "Clipboard icon with recent copy quick menu",
+            TopBarWidget::AiUsage => "Sparkle icon and today's estimated Claude Code cost",
+            TopBarWidget::AiLimits => "Gauge icon and Claude plan 5-hour and weekly limit used",
         }
     }
 
@@ -121,6 +132,8 @@ impl TopBarWidget {
             TopBarWidget::KeepAwake => "kairo-awake-symbolic",
             TopBarWidget::MicMute => "kairo-mic-symbolic",
             TopBarWidget::Clipboard => "kairo-clipboard-symbolic",
+            TopBarWidget::AiUsage => "kairo-ai-symbolic",
+            TopBarWidget::AiLimits => "kairo-ai-limit-symbolic",
         }
     }
 }
@@ -259,6 +272,36 @@ impl Default for AlertConfig {
     }
 }
 
+/// AI Usage settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiUsageConfig {
+    /// How often the daemon re-reads Claude Code's logs and the plan limits file.
+    pub refresh_interval_ms: u64,
+}
+
+impl AiUsageConfig {
+    pub const MIN_REFRESH_MS: u64 = 250;
+    pub const MAX_REFRESH_MS: u64 = 60 * 60 * 1000;
+    pub const DEFAULT_REFRESH_MS: u64 = 20_000;
+
+    /// The interval clamped to what the daemon accepts.
+    pub fn refresh_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.refresh_interval_ms
+                .clamp(Self::MIN_REFRESH_MS, Self::MAX_REFRESH_MS),
+        )
+    }
+}
+
+impl Default for AiUsageConfig {
+    fn default() -> Self {
+        Self {
+            refresh_interval_ms: Self::DEFAULT_REFRESH_MS,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KairoConfig {
@@ -268,6 +311,7 @@ pub struct KairoConfig {
     pub monitor: MonitorConfig,
     pub clipboard: ClipboardConfig,
     pub alerts: AlertConfig,
+    pub ai_usage: AiUsageConfig,
 }
 
 impl Default for KairoConfig {
@@ -279,6 +323,7 @@ impl Default for KairoConfig {
             monitor: MonitorConfig::default(),
             clipboard: ClipboardConfig::default(),
             alerts: AlertConfig::default(),
+            ai_usage: AiUsageConfig::default(),
         }
     }
 }

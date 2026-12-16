@@ -149,6 +149,7 @@ levelbar.kairo-meter.ok block.filled      { background-color: @kairo_ok; }
 levelbar.kairo-meter.warn block.filled    { background-color: @kairo_warn; }
 levelbar.kairo-meter.crit block.filled    { background-color: @kairo_crit; }
 levelbar.kairo-meter.neutral block.filled { background-color: alpha(@window_fg_color, 0.35); }
+levelbar.kairo-meter.ai block.filled      { background-color: @kairo_purple; }
 
 /* ── Lists & tables ────────────────────────────────────────────────────── */
 
