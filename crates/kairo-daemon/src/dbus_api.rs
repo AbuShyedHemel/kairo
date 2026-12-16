@@ -416,13 +416,19 @@ pub fn spawn_ui_process(tab: &str) -> bool {
     } else {
         format!("--panel={tab}")
     };
-    Command::new(exe)
+    match Command::new(exe)
         .arg(arg)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .is_ok()
+    {
+        Ok(child) => {
+            crate::state::reap_in_background(child);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 fn find_ui_binary() -> String {

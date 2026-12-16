@@ -11,7 +11,12 @@ use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Disk capacity changes slowly; `statvfs` on removable/FUSE/NTFS mounts can be slow.
+const DISK_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
+/// Battery sysfs reads go through ACPI on many laptops and are comparatively expensive.
+const POWER_SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, Default)]
 struct CpuTicks {
@@ -53,7 +58,10 @@ pub struct LinuxTelemetry {
     session_tx: u64,
     temp_paths: Vec<HwmonTempPath>,
     fan_paths: Vec<HwmonFanPath>,
+    freq_paths: Vec<PathBuf>,
     sensors_discovered: bool,
+    disk_cache: Option<(Instant, DiskMetrics)>,
+    power_cache: Option<(Instant, PowerMetrics)>,
 }
 
 impl Default for LinuxTelemetry {
@@ -75,15 +83,51 @@ impl LinuxTelemetry {
             session_tx: 0,
             temp_paths: Vec::new(),
             fan_paths: Vec::new(),
+            freq_paths: discover_cpufreq_paths(),
             sensors_discovered: false,
+            disk_cache: None,
+            power_cache: None,
         }
     }
 
-    fn read_to_scratch(&mut self, path: &str) -> Result<&str> {
-        self.scratch.clear();
-        let mut f = File::open(path)?;
-        f.read_to_string(&mut self.scratch)?;
-        Ok(&self.scratch)
+    /// Reads `path` into the reusable scratch buffer and hands it to `f` without
+    /// allocating a fresh `String` per sample.
+    fn with_file<T>(&mut self, path: &str, f: impl FnOnce(&str) -> T) -> Result<T> {
+        let mut buf = std::mem::take(&mut self.scratch);
+        buf.clear();
+        let res = File::open(path).and_then(|mut file| file.read_to_string(&mut buf));
+        let out = res.map(|_| f(&buf));
+        self.scratch = buf;
+        Ok(out?)
+    }
+
+    /// Average current frequency across all online cores (cpu0 alone is often parked
+    /// at its minimum clock and badly under-reports the real package frequency).
+    fn average_freq_mhz(&self) -> Option<u32> {
+        let mut sum = 0u64;
+        let mut n = 0u64;
+        for p in &self.freq_paths {
+            if let Some(khz) = read_trimmed(p).and_then(|s| s.parse::<u64>().ok()) {
+                sum += khz;
+                n += 1;
+            }
+        }
+        if let Some(avg_khz) = sum.checked_div(n) {
+            return Some((avg_khz / 1000) as u32);
+        }
+        // Fallback for VMs / kernels without cpufreq: average "cpu MHz" in /proc/cpuinfo.
+        let raw = fs::read_to_string("/proc/cpuinfo").ok()?;
+        let (mut total, mut count) = (0.0f64, 0u32);
+        for line in raw.lines() {
+            if let Some(v) = line.strip_prefix("cpu MHz")
+                && let Some((_, num)) = v.split_once(':')
+                && let Ok(mhz) = num.trim().parse::<f64>()
+            {
+                total += mhz;
+                count += 1;
+            }
+        }
+        (count > 0).then(|| (total / count as f64).round() as u32)
     }
 
     fn ensure_sensors_discovered(&mut self) {
@@ -203,8 +247,7 @@ impl LinuxTelemetry {
 
 impl TelemetryBackend for LinuxTelemetry {
     fn sample_cpu(&mut self, history_len: usize) -> Result<CpuMetrics> {
-        let raw = self.read_to_scratch("/proc/stat")?.to_string();
-        let parsed = parse_proc_stat(&raw);
+        let parsed = self.with_file("/proc/stat", parse_proc_stat)?;
 
         let mut total_pct = 0.0f32;
         let mut per_core_pct = Vec::with_capacity(parsed.len().saturating_sub(1));
@@ -234,15 +277,10 @@ impl TelemetryBackend for LinuxTelemetry {
         push_history(&mut self.cpu_history, total_pct, history_len);
 
         let (load_avg_1m, load_avg_5m, load_avg_15m) = self
-            .read_to_scratch("/proc/loadavg")
-            .ok()
-            .map(parse_loadavg)
+            .with_file("/proc/loadavg", parse_loadavg)
             .unwrap_or((0.0, 0.0, 0.0));
 
-        let freq_mhz =
-            read_trimmed("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq".as_ref())
-                .and_then(|s| s.parse::<u64>().ok())
-                .map(|khz| (khz / 1000) as u32);
+        let freq_mhz = self.average_freq_mhz();
 
         Ok(CpuMetrics {
             total_pct,
@@ -257,8 +295,7 @@ impl TelemetryBackend for LinuxTelemetry {
     }
 
     fn sample_memory(&mut self, history_len: usize) -> Result<MemoryMetrics> {
-        let raw = self.read_to_scratch("/proc/meminfo")?.to_string();
-        let mut metrics = parse_proc_meminfo(&raw);
+        let mut metrics = self.with_file("/proc/meminfo", parse_proc_meminfo)?;
         push_history(&mut self.mem_history, metrics.used_pct, history_len);
         metrics.history = self.mem_history.iter().copied().collect();
         Ok(metrics)
@@ -317,8 +354,7 @@ impl TelemetryBackend for LinuxTelemetry {
         filter_virtual: bool,
         _include_public_ip: bool,
     ) -> Result<NetworkMetrics> {
-        let raw = self.read_to_scratch("/proc/net/dev")?.to_string();
-        let parsed = parse_proc_net_dev(&raw);
+        let parsed = self.with_file("/proc/net/dev", parse_proc_net_dev)?;
         let now = Instant::now();
         let elapsed = self
             .prev_net_time
@@ -391,26 +427,47 @@ impl TelemetryBackend for LinuxTelemetry {
     }
 
     fn sample_disks(&mut self, primary_mount: &str) -> Result<DiskMetrics> {
-        let raw = self.read_to_scratch("/proc/mounts")?.to_string();
+        if let Some((at, cached)) = &self.disk_cache
+            && at.elapsed() < DISK_SAMPLE_INTERVAL
+            && cached.primary_mount == primary_mount
+        {
+            return Ok(cached.clone());
+        }
+
+        let entries = self.with_file("/proc/mounts", |raw| {
+            raw.lines()
+                .filter_map(|line| {
+                    let mut parts = line.split_whitespace();
+                    let device = parts.next()?;
+                    let mount = parts.next()?;
+                    let fs_type = parts.next()?;
+                    (!is_pseudo_fs(fs_type, mount)).then(|| {
+                        (
+                            unescape_mount_field(device),
+                            unescape_mount_field(mount),
+                            fs_type.to_string(),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+        })?;
+
+        // One row per backing device: bind mounts and btrfs subvolumes of the same
+        // filesystem would otherwise be listed (and counted) several times. The
+        // configured primary mount is always kept so the top-bar value stays exact.
         let mut seen_devices = HashSet::new();
         let mut volumes = Vec::new();
-
-        for line in raw.lines() {
-            let mut parts = line.split_whitespace();
-            let Some(device) = parts.next() else { continue };
-            let Some(mount) = parts.next() else { continue };
-            let Some(fs_type) = parts.next() else {
-                continue;
+        for (device, mount, fs_type) in entries {
+            let is_primary = mount == primary_mount;
+            let device_key = if device.starts_with('/') {
+                device.clone()
+            } else {
+                format!("{device}:{mount}")
             };
-
-            if is_pseudo_fs(fs_type, mount) {
+            if !seen_devices.insert(device_key) && !is_primary {
                 continue;
             }
-            let mount_decoded = mount.replace("\\040", " ");
-            if !seen_devices.insert(format!("{device}:{mount_decoded}")) {
-                continue;
-            }
-            if let Some(vol) = statvfs_volume(&mount_decoded, device, fs_type)
+            if let Some(vol) = statvfs_volume(&mount, &device, &fs_type)
                 && vol.total_bytes > 0
             {
                 volumes.push(vol);
@@ -424,14 +481,21 @@ impl TelemetryBackend for LinuxTelemetry {
             .or_else(|| volumes.first())
             .map(|v| v.used_pct);
 
-        Ok(DiskMetrics {
+        let metrics = DiskMetrics {
             primary_mount: primary_mount.to_string(),
             primary_used_pct,
             volumes,
-        })
+        };
+        self.disk_cache = Some((Instant::now(), metrics.clone()));
+        Ok(metrics)
     }
 
     fn sample_power(&mut self) -> Result<PowerMetrics> {
+        if let Some((at, cached)) = &self.power_cache
+            && at.elapsed() < POWER_SAMPLE_INTERVAL
+        {
+            return Ok(cached.clone());
+        }
         let mut ac_online = None;
         let mut batteries = Vec::new();
 
@@ -450,39 +514,55 @@ impl TelemetryBackend for LinuxTelemetry {
                         ac_online = Some(on == "1");
                     }
                 } else if kind.eq_ignore_ascii_case("Battery") {
+                    if read_trimmed(&dir.join("present")).is_some_and(|p| p == "0")
+                        || read_trimmed(&dir.join("scope"))
+                            .is_some_and(|s| s.eq_ignore_ascii_case("Device"))
+                    {
+                        // Absent slot, or a peripheral (mouse/keyboard) battery.
+                        continue;
+                    }
+                    let read_f64 = |name: &str| {
+                        read_trimmed(&dir.join(name)).and_then(|s| s.parse::<f64>().ok())
+                    };
+                    let energy_now = read_f64("energy_now");
+                    let energy_full = read_f64("energy_full");
+                    let charge_now = read_f64("charge_now");
+                    let charge_full = read_f64("charge_full");
+                    let current_now = read_f64("current_now").map(f64::abs);
+                    // Prefer the kernel's capacity; fall back to energy/charge ratios.
+                    // A battery whose level cannot be read at all (broken ACPI, dead
+                    // cell) is skipped instead of being reported as a misleading 0%.
+                    let Some(capacity_pct) = read_f64("capacity")
+                        .or_else(|| match (energy_now, energy_full) {
+                            (Some(n), Some(f)) if f > 0.0 => Some(n / f * 100.0),
+                            _ => None,
+                        })
+                        .or_else(|| match (charge_now, charge_full) {
+                            (Some(n), Some(f)) if f > 0.0 => Some(n / f * 100.0),
+                            _ => None,
+                        })
+                        .map(|v| v.clamp(0.0, 100.0) as f32)
+                    else {
+                        continue;
+                    };
                     let status =
                         read_trimmed(&dir.join("status")).unwrap_or_else(|| "Unknown".to_string());
-                    let capacity_pct = read_trimmed(&dir.join("capacity"))
-                        .and_then(|s| s.parse::<f32>().ok())
-                        .unwrap_or(0.0);
-                    let power_uw = read_trimmed(&dir.join("power_now"))
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .or_else(|| {
-                            let cur = read_trimmed(&dir.join("current_now"))?
-                                .parse::<f64>()
-                                .ok()?;
-                            let volt = read_trimmed(&dir.join("voltage_now"))?
-                                .parse::<f64>()
-                                .ok()?;
-                            Some(cur * volt / 1_000_000.0)
-                        });
-                    let power_watts = power_uw.map(|uw| (uw / 1_000_000.0) as f32);
-                    let energy_now =
-                        read_trimmed(&dir.join("energy_now")).and_then(|s| s.parse::<f64>().ok());
-                    let energy_full =
-                        read_trimmed(&dir.join("energy_full")).and_then(|s| s.parse::<f64>().ok());
-                    let time_remaining_mins =
-                        match (status.as_str(), power_uw, energy_now, energy_full) {
-                            ("Discharging", Some(p), Some(now), _) if p > 1000.0 => {
-                                Some(((now / p) * 60.0) as u32)
-                            }
-                            ("Charging", Some(p), Some(now), Some(full))
-                                if p > 1000.0 && full > now =>
-                            {
-                                Some((((full - now) / p) * 60.0) as u32)
-                            }
-                            _ => None,
-                        };
+                    let power_uw = read_f64("power_now").map(f64::abs).or_else(|| {
+                        let volt = read_f64("voltage_now")?;
+                        Some(current_now? * volt / 1_000_000.0)
+                    });
+                    let power_watts = power_uw
+                        .filter(|uw| *uw > 0.0)
+                        .map(|uw| (uw / 1_000_000.0) as f32);
+                    // Time estimate from energy (µWh / µW) or, on charge-reporting
+                    // batteries, from charge (µAh / µA).
+                    let time_remaining_mins = estimate_battery_minutes(
+                        &status,
+                        power_uw.zip(energy_now).map(|(p, n)| (p, n, energy_full)),
+                        current_now
+                            .zip(charge_now)
+                            .map(|(c, n)| (c, n, charge_full)),
+                    );
                     let cycle_count = read_trimmed(&dir.join("cycle_count"))
                         .and_then(|s| s.parse::<u32>().ok())
                         .filter(|c| *c > 0);
@@ -499,11 +579,83 @@ impl TelemetryBackend for LinuxTelemetry {
             }
         }
 
-        Ok(PowerMetrics {
+        let metrics = PowerMetrics {
             ac_online,
             batteries,
-        })
+        };
+        self.power_cache = Some((Instant::now(), metrics.clone()));
+        Ok(metrics)
     }
+}
+
+/// `(rate, now, full)` tuples in matching units; returns minutes to empty/full.
+fn estimate_battery_minutes(
+    status: &str,
+    energy: Option<(f64, f64, Option<f64>)>,
+    charge: Option<(f64, f64, Option<f64>)>,
+) -> Option<u32> {
+    let calc = |(rate, now, full): (f64, f64, Option<f64>)| -> Option<u32> {
+        if rate <= 1000.0 {
+            return None;
+        }
+        let hours = match status {
+            "Discharging" => now / rate,
+            "Charging" => (full? - now).max(0.0) / rate,
+            _ => return None,
+        };
+        (hours.is_finite() && hours < 48.0).then(|| (hours * 60.0).round() as u32)
+    };
+    energy.and_then(calc).or_else(|| charge.and_then(calc))
+}
+
+fn discover_cpufreq_paths() -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_prefix("cpu"))
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .map(|e| e.path().join("cpufreq/scaling_cur_freq"))
+        .filter(|p| p.exists())
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Decodes the octal escapes the kernel uses in `/proc/mounts` (`\040` space,
+/// `\011` tab, `\012` newline, `\134` backslash).
+fn unescape_mount_field(raw: &str) -> String {
+    if !raw.contains('\\') {
+        return raw.to_string();
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 3 < bytes.len()
+            && bytes[i + 1..i + 4]
+                .iter()
+                .all(|b| (b'0'..=b'7').contains(b))
+        {
+            let v = (bytes[i + 1] - b'0') as u32 * 64
+                + (bytes[i + 2] - b'0') as u32 * 8
+                + (bytes[i + 3] - b'0') as u32;
+            if let Ok(b) = u8::try_from(v) {
+                out.push(b);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn push_history(buf: &mut VecDeque<f32>, value: f32, max_len: usize) {
@@ -793,6 +945,40 @@ mod tests {
         let parsed = parse_proc_meminfo(mem);
         assert!((parsed.used_pct - 62.5).abs() < 0.1);
         assert_eq!(parsed.swap_used_bytes, 100_000 * 1024);
+    }
+
+    #[test]
+    fn decodes_proc_mounts_octal_escapes() {
+        assert_eq!(
+            unescape_mount_field("/run/media/u/New\\040Volume"),
+            "/run/media/u/New Volume"
+        );
+        assert_eq!(unescape_mount_field("/mnt/a\\011b\\134c"), "/mnt/a\tb\\c");
+        assert_eq!(unescape_mount_field("/plain"), "/plain");
+        assert_eq!(unescape_mount_field("/trailing\\04"), "/trailing\\04");
+    }
+
+    #[test]
+    fn estimates_battery_time_from_energy_or_charge() {
+        // 30 Wh left at 10 W => 180 min
+        assert_eq!(
+            estimate_battery_minutes("Discharging", Some((10e6, 30e6, Some(50e6))), None),
+            Some(180)
+        );
+        // Charge-only battery: 2000 mAh left at 1000 mA => 120 min
+        assert_eq!(
+            estimate_battery_minutes("Discharging", None, Some((1e6, 2e6, Some(4e6)))),
+            Some(120)
+        );
+        // Charging: (4000-1000) mAh at 1500 mA => 120 min
+        assert_eq!(
+            estimate_battery_minutes("Charging", None, Some((1.5e6, 1e6, Some(4e6)))),
+            Some(120)
+        );
+        assert_eq!(
+            estimate_battery_minutes("Not charging", Some((10e6, 30e6, None)), None),
+            None
+        );
     }
 
     #[test]

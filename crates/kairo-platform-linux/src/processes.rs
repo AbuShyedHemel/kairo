@@ -8,10 +8,59 @@ use std::fs;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// A previous sample older than this is too coarse to be meaningful as "current" CPU%.
+const STALE_SAMPLE: Duration = Duration::from_secs(20);
+/// Window used to establish a baseline when no recent sample exists.
+const BASELINE_WINDOW: Duration = Duration::from_millis(350);
+
+type TickSample = (Instant, u64, HashMap<i32, u64>);
 
 #[derive(Default)]
 pub struct LinuxProcessBackend {
-    prev_proc_ticks: Mutex<(u64, HashMap<i32, u64>)>,
+    prev_proc_ticks: Mutex<Option<TickSample>>,
+}
+
+fn sample_all_ticks() -> HashMap<i32, u64> {
+    let mut map = HashMap::new();
+    let Ok(dir) = fs::read_dir("/proc") else {
+        return map;
+    };
+    for entry in dir.filter_map(Result::ok) {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        if let Ok(raw) = fs::read_to_string(entry.path().join("stat"))
+            && let Some((_, _, ticks, _)) = parse_pid_stat(&raw)
+        {
+            map.insert(pid, ticks);
+        }
+    }
+    map
+}
+
+/// `comm` is truncated to 15 bytes by the kernel; recover the real executable name
+/// from `cmdline` when it looks cut off (e.g. "gnome-shell-cal" → "gnome-shell-calendar-server").
+fn full_process_name(pid: i32, comm: String) -> String {
+    if comm.len() < 15 {
+        return comm;
+    }
+    let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return comm;
+    };
+    let argv0 = raw.split(|b| *b == 0).next().unwrap_or_default();
+    let base = String::from_utf8_lossy(argv0);
+    let base = base.rsplit('/').next().unwrap_or_default();
+    if base.starts_with(&comm) {
+        base.to_string()
+    } else {
+        comm
+    }
 }
 
 impl LinuxProcessBackend {
@@ -26,7 +75,18 @@ impl ProcessBackend for LinuxProcessBackend {
         let total_cpu_ticks = read_total_cpu_ticks().unwrap_or(1);
 
         let mut guard = self.prev_proc_ticks.lock().unwrap();
-        let (prev_total, ref prev_map) = *guard;
+        // Without a recent previous sample every process would read 0% CPU (the old
+        // behaviour on first open). Take a short baseline so the very first list is real.
+        let mut total_cpu_ticks = total_cpu_ticks;
+        if guard
+            .as_ref()
+            .is_none_or(|(at, _, _)| at.elapsed() > STALE_SAMPLE)
+        {
+            *guard = Some((Instant::now(), total_cpu_ticks, sample_all_ticks()));
+            std::thread::sleep(BASELINE_WINDOW);
+            total_cpu_ticks = read_total_cpu_ticks().unwrap_or(1);
+        }
+        let (_, prev_total, prev_map) = guard.take().unwrap_or((Instant::now(), 0, HashMap::new()));
         let cpu_delta = total_cpu_ticks.saturating_sub(prev_total).max(1);
 
         let mut next_map = HashMap::new();
@@ -72,7 +132,8 @@ impl ProcessBackend for LinuxProcessBackend {
             });
         }
 
-        *guard = (total_cpu_ticks, next_map);
+        *guard = Some((Instant::now(), total_cpu_ticks, next_map));
+        drop(guard);
 
         procs.sort_by(|a, b| {
             b.cpu_pct
@@ -81,6 +142,9 @@ impl ProcessBackend for LinuxProcessBackend {
                 .then_with(|| b.memory_bytes.cmp(&a.memory_bytes))
         });
         procs.truncate(limit);
+        for p in &mut procs {
+            p.name = full_process_name(p.pid, std::mem::take(&mut p.name));
+        }
         Ok(procs)
     }
 

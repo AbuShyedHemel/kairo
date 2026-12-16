@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
+use zbus::proxy::CacheProperties;
 
 const BUS_NAME: &str = "io.github.abushyedhemel.Kairo.Daemon";
 const OBJ_PATH: &str = "/io/github/abushyedhemel/Kairo/Daemon";
@@ -31,13 +32,21 @@ pub struct FeatureDto {
 
 #[derive(Clone)]
 pub struct KairoClient {
-    conn: Connection,
+    /// One long-lived proxy shared by every call. Building a proxy per call (the old
+    /// behaviour) re-ran zbus' property-cache and signal-match setup on each request.
+    proxy: Proxy<'static>,
 }
 
 impl KairoClient {
     pub fn connect_or_spawn() -> Result<Self> {
         let conn = Connection::session()?;
-        let client = Self { conn };
+        let proxy = zbus::blocking::proxy::Builder::<Proxy<'static>>::new(&conn)
+            .destination(BUS_NAME)?
+            .path(OBJ_PATH)?
+            .interface(IFACE_NAME)?
+            .cache_properties(CacheProperties::No)
+            .build()?;
+        let client = Self { proxy };
         if client.ping().is_ok() {
             return Ok(client);
         }
@@ -58,8 +67,8 @@ impl KairoClient {
         Ok(client)
     }
 
-    fn proxy(&self) -> Result<Proxy<'_>> {
-        Ok(Proxy::new(&self.conn, BUS_NAME, OBJ_PATH, IFACE_NAME)?)
+    fn proxy(&self) -> Result<&Proxy<'static>> {
+        Ok(&self.proxy)
     }
 
     pub fn ping(&self) -> Result<String> {
