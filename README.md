@@ -18,13 +18,13 @@
 
 ---
 
-## Screenshots
+## Product intro
 
-<p align="center">
-  <a href="docs/media/kairo-intro.mp4"><img src="docs/media/kairo-intro-poster.jpg" width="860" alt="Watch the Kairo product intro video (42 seconds, with music)"></a>
-  <br>
-  <sub>▶ <a href="docs/media/kairo-intro.mp4">Watch the 42-second product intro</a> (1080p, with music)</sub>
-</p>
+https://github.com/user-attachments/assets/2d1a505b-271b-4ff4-8046-dc310c81b08b
+
+<p align="center"><sub>42 seconds · 1080p · with music (turn the sound on) · <a href="docs/media/kairo-intro.mp4">download the MP4</a></sub></p>
+
+## Screenshots
 
 <p align="center">
   <img src="docs/media/kairo-demo.gif" width="860" alt="Kairo demo: top-bar stats, the tabbed menu (System, AI, Clipboard, Controls) and the control panel">
